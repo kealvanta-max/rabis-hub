@@ -2,6 +2,14 @@ import Link from "next/link";
 import { ShieldCheck, MessageCircle, Wallet, BadgeCheck } from "lucide-react";
 
 import { SITE } from "@/lib/site";
+import { resolveLocale } from "@/i18n/server";
+import type { Locale } from "@/i18n";
+import en from "@/i18n/en";
+import tw from "@/i18n/tw";
+import fr from "@/i18n/fr";
+import ha from "@/i18n/ha";
+import ga from "@/i18n/ga";
+import ee from "@/i18n/ee";
 
 /**
  * Who you are actually giving your money to.
@@ -20,30 +28,29 @@ import { SITE } from "@/lib/site";
  * initial HTML, so it is readable on a 2G connection and indexable as text.
  */
 
+type Dict = typeof en;
+
+/*
+ * Every dictionary, imported directly rather than through the client context.
+ *
+ * `useTranslation()` is a client hook and this section must stay a server
+ * component, so the copy comes from the dictionaries themselves. They are plain
+ * objects in their own modules, which is what makes that possible: the whole
+ * section costs a few hundred bytes of JSON in the RSC payload and no script.
+ */
+const DICTIONARIES: Record<Locale, Dict> = { en, tw, fr, ha, ga, ee };
+
 const STEPS = [
-  {
-    icon: Wallet,
-    title: "A plan you can actually afford",
-    body: "Daily, weekly, six month, monthly and Achiever rounds. The smallest is GH₵6 a day, which is the number most members start on.",
-  },
-  {
-    icon: MessageCircle,
-    title: "Your group, on WhatsApp",
-    body: "Rabi posts the round, confirms each contribution in the group, and names the pay out date. Nothing is agreed in a place you cannot read back.",
-  },
-  {
-    icon: BadgeCheck,
-    title: "Your record, not a book",
-    body: "Contributions are recorded against your account, so the payout history belongs to you and not to a card that can be lost.",
-  },
-  {
-    icon: ShieldCheck,
-    title: "When something goes wrong",
-    body: "A late week is discussed in the group, the way a collector and a member would. Nobody is silently cut off.",
-  },
-];
+  { icon: Wallet, title: "rabi_step_plan_title", body: "rabi_step_plan_body" },
+  { icon: MessageCircle, title: "rabi_step_group_title", body: "rabi_step_group_body" },
+  { icon: BadgeCheck, title: "rabi_step_record_title", body: "rabi_step_record_body" },
+  { icon: ShieldCheck, title: "rabi_step_problem_title", body: "rabi_step_problem_body" },
+] as const;
 
 export default function RabiSection() {
+  const locale = resolveLocale();
+  const t = DICTIONARIES[locale] ?? en;
+
   return (
     <section
       id="rabi"
@@ -84,27 +91,23 @@ export default function RabiSection() {
               </div>
               <p className="mt-4 text-center font-display text-xl text-white">Rabi</p>
               <p className="text-center text-sm text-gray-300">
-                Collector and founder, Accra
+                {t.rabi_role}
               </p>
             </div>
           </div>
 
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary">
-              Who you are saving with
+              {t.rabi_label}
             </p>
             <h2
               id="rabi-heading"
               className="mt-3 font-display text-3xl text-white sm:text-4xl"
             >
-              Rabi runs the susu. The software just writes it down.
+              {t.rabi_heading}
             </h2>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-gray-200">
-              This is not a fund and there is no company standing between you and
-              her. It is the susu you already know, with the book replaced by a
-              record you can open yourself. Rabi collects the contributions, holds
-              the round, and pays out. If that is not the arrangement you want, it
-              is better to know now than after your first payment.
+              {t.rabi_body}
             </p>
 
             <ul className="mt-8 grid gap-5 sm:grid-cols-2">
@@ -117,9 +120,9 @@ export default function RabiSection() {
                       className="mt-0.5 h-5 w-5 shrink-0 text-primary"
                     />
                     <div>
-                      <h3 className="text-sm font-semibold text-white">{step.title}</h3>
+                      <h3 className="text-sm font-semibold text-white">{t[step.title]}</h3>
                       <p className="mt-1 text-sm leading-relaxed text-gray-300">
-                        {step.body}
+                        {t[step.body]}
                       </p>
                     </div>
                   </li>
@@ -130,14 +133,14 @@ export default function RabiSection() {
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
               <a
                 href={`https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(
-                  "Hello Rabi, I want to ask about the savings plans before I join."
+                  t.rabi_whatsapp_message
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-bold text-navy-dark transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-[#020C06]"
               >
                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                Ask Rabi before you join
+                {t.rabi_cta_ask}
               </a>
               <Link
                 href="/auth?mode=signup"
@@ -147,10 +150,7 @@ export default function RabiSection() {
                 Start with GH₵6
               </Link>
             </div>
-            <p className="mt-4 text-xs leading-relaxed text-gray-300">
-              Her number is {SITE.phone}. It is a real line and she answers it
-              herself, usually the same day.
-            </p>
+            <p className="mt-4 text-xs leading-relaxed text-gray-300">{t.rabi_number_line.replace("{phone}", SITE.phone)}</p>
           </div>
         </div>
       </div>

@@ -24,9 +24,12 @@ const tw = {
   hero_description: "Paw da, dapɛn biara, anaa bosome biara nhyehyɛe fi GH₵6. Rabi gye wo sika wɔ Mobile Money so, ɔsi so dua wɔ WhatsApp kuw mu, na ɔtua wo ka bere a wo akontabu ba awiei.",
   hero_cta: "Bɛka Rabi nhyehyɛe no GH₵6",
   hero_view_plans: "Hwɛ nhyehyɛe",
-  hero_stat_members: "Nnipa a wɔde bere",
-  hero_stat_saved: "Sika a wɔasie",
-  hero_stat_rate: "Nkɔsoɔ",
+  hero_stat_members: "Nhyehyɛe ketewa",
+  hero_stat_saved: "Da biara akontabu",
+  hero_stat_rate: "Baabi a ɔgye so",
+  hero_stat_members_unit: "da biara, nhyehyɛe ketewa no",
+  hero_stat_saved_unit: "akontabu baako, ansa na woatua wo ka",
+  hero_stat_rate_unit: "Rabi ara na ɔgye so",
   hero_scroll: "Scroll na hwɛ",
 
   // Trust Section
@@ -123,6 +126,23 @@ const tw = {
 
   // WhatsApp
   wa_chat: "Di Rabi nkitahodi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Nea wone no resie sika",
+  rabi_heading: "Rabi na ɔhwɛ susu no so. Mfiri no kyerɛw biribiara.",
+  rabi_body: "Eyi nyɛ sikakorabea na onni nnipa biara a ɔda wo ne ɔno ntam. Ɛyɛ susu a wonim dedaw no, na nwoma no ananmu yɛ akontaabu a wobetumi abue wo ara. Rabi na ɔboaboa ntoboa ano, ɔhwɛ akontabu no so, na ɔtua ka. Sɛ eyi nyɛ nhyehyɛe a wopɛ a, eye sɛ wobɛhunu seesei sen sɛ wotua wo ka a odi kan.",
+  rabi_role: "Sika boaboa ne ɔhyeɛ, Accra",
+  rabi_step_plan_title: "Nhyehyɛe a wubetumi atua",
+  rabi_step_plan_body: "Da, dapɛn, bosome nsia, bosome biara ne Achiever akontabu. Ketewa no yɛ GH₵6 da biara, na ɛno na nnipa pii fi ase.",
+  rabi_step_group_title: "Wo kuw, wɔ WhatsApp",
+  rabi_step_group_body: "Rabi de akontabu no to hɔ, ɔsi ntoboa biara so dua wɔ kuw no mu, na ɔbɔ tua da no din. Wɔnntɔ biribiara so wɔ baabi a wontumi nkenkan.",
+  rabi_step_record_title: "Wo akontaabu, ɛnyɛ nwoma",
+  rabi_step_record_body: "Wɔkyerɛw ntoboa wɔ wo akontaabu so, enti tua abakɔsɛm yɛ wo dea, ɛnyɛ kaadi a wobetumi ayera.",
+  rabi_step_problem_title: "Sɛ biribi kɔ so ɔhaw",
+  rabi_step_problem_body: "Wɔkasa dapɛn a etwa so ho wɔ kuw no mu, sɛnea sika boaboa ne ɔmannifo bɛyɛ. Wontwa obiara so kwa.",
+  rabi_cta_ask: "Bisa Rabi ansa na wobɛka",
+  rabi_whatsapp_message: "Ago Rabi, mipɛ mmisa fa nhyehyɛe no ho ansa na mɛka.",
+  rabi_number_line: "Ne nɔma yɛ {phone}. Ɛyɛ nɔma ankasa na ɔno ara gye so, mpɛn pii da koro no ara.",
 };
 
 export default tw;

@@ -37,9 +37,9 @@ import savingsAnimation from "../../../public/animations/savings-hero.json";
  * things a new member is really deciding on.
  */
 const STATS = [
-  { key: "hero_stat_members" as const, value: "GH₵6", unit: "a day, the smallest plan" },
-  { key: "hero_stat_saved" as const, value: "5 days", unit: "one daily round, then you are paid" },
-  { key: "hero_stat_rate" as const, value: "WhatsApp", unit: "Rabi answers personally" },
+  { key: "hero_stat_members" as const, unitKey: "hero_stat_members_unit" as const, value: "GH₵6" },
+  { key: "hero_stat_saved" as const, unitKey: "hero_stat_saved_unit" as const, value: "5 days" },
+  { key: "hero_stat_rate" as const, unitKey: "hero_stat_rate_unit" as const, value: "WhatsApp" },
 ];
 
 export default function HeroSection() {
@@ -131,7 +131,7 @@ export default function HeroSection() {
                   */}
                   <dt className="text-[11px] text-gray-300 uppercase tracking-[0.14em] font-grotesk">{t[stat.key]}</dt>
                   <dd className="mt-1 text-lg sm:text-xl md:text-2xl font-semibold text-primary">{stat.value}</dd>
-                  <dd className="mt-0.5 text-[11px] leading-snug text-gray-300">{stat.unit}</dd>
+                  <dd className="mt-0.5 text-[11px] leading-snug text-gray-300">{t[stat.unitKey]}</dd>
                 </div>
               ))}
             </dl>

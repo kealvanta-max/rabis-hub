@@ -219,12 +219,30 @@ describe("honest content", () => {
 
   it("answers who the member is paying, on the page itself", () => {
     const rabi = read("src/components/home/rabi.tsx");
-    expect(rabi).toContain("Rabi runs the susu");
+    /*
+     * The heading used to be a string literal here. It is now translated, so the
+     * component names a dictionary key and the sentence lives in `en.ts`. Both
+     * halves are asserted, because a key that no dictionary defines renders
+     * nothing at all.
+     */
+    expect(rabi).toContain("rabi_heading");
+    expect(read("src/i18n/en.ts")).toContain("Rabi runs the susu");
     // The WhatsApp number is the whole point of the section.
     expect(rabi).toContain("SITE.whatsapp");
     // And it must not smuggle in a fake face.
     expect(rabi).not.toContain("<img");
     expect(rabi).not.toContain("pravatar");
+  });
+  it("resolves the document language on the server, not just in the browser", () => {
+    /*
+     * `localStorage` never leaves the browser, so a server component could only
+     * ever render English. The cookie is what carries the choice to the server,
+     * and `lang` has to follow it or assistive technology reads Akan as English.
+     */
+    expect(read("src/i18n/server.ts")).toContain("rabi-lang");
+    expect(read("src/i18n/server.ts")).toContain("accept-language");
+    expect(read("src/app/layout.tsx")).toContain("localeTags[locale]");
+    expect(read("src/context/i18n-context.tsx")).toContain("rabi-lang=");
   });
 
   it("does not claim a success rate anywhere a member can read it", () => {
