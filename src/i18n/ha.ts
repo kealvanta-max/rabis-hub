@@ -24,9 +24,12 @@ const ha = {
   hero_description: "Zaɓi tsarin yau da kullum, mako-mako ko na wata daga GH₵6. Rabi na tattara ta Mobile Money, tana tabbatar da kowace gudummuwa a rukunin WhatsApp, kuma tana biya idan zagayen ku ya ƙare.",
   hero_cta: "Shiga tsarin Rabi daga GH₵6",
   hero_view_plans: "Duba tsare-tsare",
-  hero_stat_members: "Membobi masu aiki",
-  hero_stat_saved: "Jimlar ajiya",
-  hero_stat_rate: "Adadin nasara",
+  hero_stat_members: "Mafi ƙanƙanta tsari",
+  hero_stat_saved: "Zagayen yau da kullum",
+  hero_stat_rate: "Inda take amsawa",
+  hero_stat_members_unit: "a rana, mafi ƙanƙanta tsari",
+  hero_stat_saved_unit: "zagaye ɗaya na yau da kullum, sannan a biya ku",
+  hero_stat_rate_unit: "Rabi ce ke amsawa",
   hero_scroll: "Ku matsa zuwa ƙasa",
 
   // Trust Section
@@ -123,6 +126,23 @@ const ha = {
 
   // WhatsApp
   wa_chat: "Yi magana da Rabi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Wanda kuke yin ajiya tare",
+  rabi_heading: "Rabi ce ke tafiyar da susu. Manhajar na rubutawa kawai.",
+  rabi_body: "Wannan ba asusu ba ne kuma babu wani kamfani tsakaninka da ita. Shi ne susu da ka sani, sai dai littafin ya zama rikodin da kake iya buɗewa da kanka. Rabi ce ke karɓar gudummuwa, tana riƙe zagayen, sannan ta biya. Idan ba wannan shiri ba ne kake so, ya fi ka sani yanzu fiye da bayan biyanka na farko.",
+  rabi_role: "Mai karɓar kuɗi kuma mai kafa, Accra",
+  rabi_step_plan_title: "Tsarin da za ka iya biya",
+  rabi_step_plan_body: "Zagaye na yau da kullum, mako-mako, wata shida, wata-wata da Achiever. Mafi ƙanƙanta shi ne GH₵6 a rana, wanda yawancin membobi ke farawa da shi.",
+  rabi_step_group_title: "Rukuninka, a WhatsApp",
+  rabi_step_group_body: "Rabi na wallafa zagayen, tana tabbatar da kowace gudummuwa a rukuni, kuma tana faɗin ranar biya. Ba a amince da komai a wurin da ba za ka iya karantawa ba.",
+  rabi_step_record_title: "Rikodinka, ba littafi ba",
+  rabi_step_record_body: "Ana rubuta gudummuwa a asusunka, don haka tarihin biya naka ne ba na katin da zai iya ɓacewa ba.",
+  rabi_step_problem_title: "Idan wani abu ya lalace",
+  rabi_step_problem_body: "Ana tattauna jinkirin mako a rukuni, kamar yadda mai karɓar kuɗi da memba za su yi. Ba a yanke wani ba tare da magana ba.",
+  rabi_cta_ask: "Tambayi Rabi kafin ka shiga",
+  rabi_whatsapp_message: "Sannu Rabi, ina so in yi tambaya game da shirye-shiryen ajiya kafin in shiga.",
+  rabi_number_line: "Lambarta ita ce {phone}. Layi ne na gaske kuma ita ce ke amsawa, galibi a ranar.",
 };
 
 export default ha;

@@ -84,6 +84,23 @@ export function middleware(request: NextRequest) {
     response.headers.set(key, value);
   }
 
+  /*
+   * No `Vary: Accept-Language, Cookie` is set here, and none can be.
+   *
+   * Documents are now rendered in the reader's language (see
+   * `src/i18n/server.ts`). The obvious defence is to make the language part of
+   * the cache key, but Next writes its own router `Vary` values onto document
+   * responses after this middleware returns and replaces anything set here, so a
+   * header added at this point never reaches the client. Verified by reading the
+   * served headers back, from both the response object and the forwarded request
+   * headers.
+   *
+   * It is safe anyway, and for a stronger reason than `Vary`: every document is
+   * served `Cache-Control: private, no-cache, no-store, max-age=0,
+   * must-revalidate`, so a shared cache is not allowed to store the response at
+   * all and has nothing to serve to the wrong reader.
+   */
+
   const isAdminArea = request.nextUrl.pathname.startsWith("/admin");
   response.headers.set("X-Frame-Options", isAdminArea ? "DENY" : "SAMEORIGIN");
 

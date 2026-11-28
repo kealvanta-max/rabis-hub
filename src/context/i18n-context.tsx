@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback } from "react";
-import type { Locale } from "@/i18n";
+import { localeTags, type Locale } from "@/i18n";
 import en from "@/i18n/en";
 
 type Dict = typeof en;
@@ -49,7 +49,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     if (!saved || !dictionaries[saved]) return;
 
     setLocaleState(saved);
-    document.documentElement.lang = saved;
+    document.documentElement.lang = localeTags[saved] ?? "en-GH";
     dictionaries[saved]()
       .then(setDict)
       .catch(() => {
@@ -64,8 +64,20 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     } catch {
       /* private mode – ignore */
     }
+    /*
+     * The cookie is what lets the server render the sections that cannot be
+     * client components. Without it, a visitor who picks Twi still gets the
+     * server-rendered copy in English, because `localStorage` never leaves the
+     * browser. Not httpOnly by design: it carries a language code, no secret,
+     * and the browser is the one that has to write it.
+     */
+    try {
+      document.cookie = `rabi-lang=${newLocale}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      /* blocked storage: the page keeps whatever language it already shows */
+    }
     if (typeof document !== "undefined") {
-      document.documentElement.lang = newLocale;
+      document.documentElement.lang = localeTags[newLocale] ?? "en-GH";
     }
     dictionaries[newLocale]()
       .then(setDict)

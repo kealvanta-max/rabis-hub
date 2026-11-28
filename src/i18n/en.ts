@@ -27,6 +27,9 @@ const en = {
   hero_stat_members: "Smallest plan",
   hero_stat_saved: "Daily round",
   hero_stat_rate: "Where she replies",
+  hero_stat_members_unit: "a day, the smallest plan",
+  hero_stat_saved_unit: "one daily round, then you are paid",
+  hero_stat_rate_unit: "Rabi answers personally",
   hero_scroll: "Scroll to see the plans",
 
   // Trust Section
@@ -123,6 +126,23 @@ const en = {
 
   // WhatsApp
   wa_chat: "Chat with Rabi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Who you are saving with",
+  rabi_heading: "Rabi runs the susu. The software just writes it down.",
+  rabi_body: "This is not a fund and there is no company standing between you and her. It is the susu you already know, with the book replaced by a record you can open yourself. Rabi collects the contributions, holds the round, and pays out. If that is not the arrangement you want, it is better to know now than after your first payment.",
+  rabi_role: "Collector and founder, Accra",
+  rabi_step_plan_title: "A plan you can actually afford",
+  rabi_step_plan_body: "Daily, weekly, six month, monthly and Achiever rounds. The smallest is GH₵6 a day, which is the number most members start on.",
+  rabi_step_group_title: "Your group, on WhatsApp",
+  rabi_step_group_body: "Rabi posts the round, confirms each contribution in the group, and names the pay out date. Nothing is agreed in a place you cannot read back.",
+  rabi_step_record_title: "Your record, not a book",
+  rabi_step_record_body: "Contributions are recorded against your account, so the payout history belongs to you and not to a card that can be lost.",
+  rabi_step_problem_title: "When something goes wrong",
+  rabi_step_problem_body: "A late week is discussed in the group, the way a collector and a member would. Nobody is silently cut off.",
+  rabi_cta_ask: "Ask Rabi before you join",
+  rabi_whatsapp_message: "Hello Rabi, I want to ask about the savings plans before I join.",
+  rabi_number_line: "Her number is {phone}. It is a real line and she answers it herself, usually the same day.",
 };
 
 export default en;

@@ -24,9 +24,12 @@ const ee = {
   hero_description: "Tia ŋkeke sia ŋkeke, kɔsiɖa sia kɔsiɖa alo ɣleti sia ɣleti ɖoɖo tso GH₵6. Rabi xɔa wò ga le Mobile Money dzi, ɖea kpe ɖe WhatsApp ha la me, eye wòxena wò ga le wò ƒe ŋkeke nuwuwu.",
   hero_cta: "Ge ɖe Rabi ƒe ɖoɖo me tso GH₵6",
   hero_view_plans: "Kpɔ dodokpɔwo",
-  hero_stat_members: "Amesiwo le eme",
-  hero_stat_saved: "Ga si wodzra",
-  hero_stat_rate: "Dɔwɔwɔ ƒe gɔmeɖoɖo",
+  hero_stat_members: "Ɖoɖo sue",
+  hero_stat_saved: "Ŋkeke sia ŋkeke dzikpɔƒe",
+  hero_stat_rate: "Afisi ewɔa eŋu",
+  hero_stat_members_unit: "ŋkeke sia ŋkeke, ɖoɖo sue la",
+  hero_stat_saved_unit: "ŋkeke sia ŋkeke ƒe go aɖe, ekema wòaxɔ wò ga",
+  hero_stat_rate_unit: "Rabi ŋutɔŋutɔ eɖoa eŋu",
   hero_scroll: "Scroll ve anyi",
 
   // Trust Section
@@ -123,6 +126,23 @@ const ee = {
 
   // WhatsApp
   wa_chat: "Ƒo nu kple Rabi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Ame si kple wò léa ga ɖo",
+  rabi_heading: "Rabi kpɔa susu la dzi. Mɔ̃ la ŋlɔa ɖe eŋu ko.",
+  rabi_body: "Esia menye gakɔɔɖɔɖɔ aɖe o, eye dɔwɔƒe aɖeke mele ye kple ye dome o. Esia nye susu si nènya xoxo la, eye wozɔ wolo la ɖoɖo ɖe nuŋlɔɖi si nàte ŋu aʋu ye ŋutɔ la teƒe. Rabi ɖua dzidzɔnuwo nu, kpɔa ƒoƒo la dzi, eye wòxea ga. Ne esia menye ɖoɖo si nèdi o la, enyo wu be nànya fifia vaseɖe esi nàxɔ wò ga gbãtɔ megbe.",
+  rabi_role: "Ga xɔla kple ɖoɖowɔla, Accra",
+  rabi_step_plan_title: "Ɖoɖo si nàte ŋu axe",
+  rabi_step_plan_body: "Ŋkeke sia ŋkeke, kɔsiɖa sia kɔsiɖa, ɣleti ade, ɣleti sia ɣleti kple Achiever ƒoƒowo. Sue la nye GH₵6 ŋkeke sia ŋkeke, si nye xexlẽdzesi si ame geɖewo dzea eŋu.",
+  rabi_step_group_title: "Wò hame, le WhatsApp dzi",
+  rabi_step_group_body: "Rabi tsɔa ƒoƒo la ɖo, ɖea kpe ɖe dzidzɔnu ɖe sia ɖe ŋu le hame la me, eye wògblɔa gbe si woaŋe ga le. Womebia nu aɖeke ɖo le teƒe si nàmɔ ŋu axlẽ o.",
+  rabi_step_record_title: "Wò nuŋlɔɖi, menye wolo o",
+  rabi_step_record_body: "Wonlɔa dzidzɔnuwo ɖe wò akɔnta ŋu, eyata gaŋe ƒe ŋutinya nye tɔwò, menye kaɖi si ate ŋu abu la tɔ o.",
+  rabi_step_problem_title: "Ne nu aɖe gblẽ",
+  rabi_step_problem_body: "Wogblɔa kɔsiɖa si kpɔtɔ la ŋu ɖo le hame la me, abe ale si ga xɔla kple hamevi awɔe ene. Womeŋlɔ ame aɖeke ɖe aga o.",
+  rabi_cta_ask: "Bia Rabi hafi nàge ɖe eme",
+  rabi_whatsapp_message: "Ŋdi Rabi, medi be mabia nu tso ga dzraɖo ɖoɖowo ŋu hafi mage ɖe eme.",
+  rabi_number_line: "Eƒe xexlẽdzesi nye {phone}. Nye kaŋu vavã eye eya ŋutɔ xɔa eŋu, zi geɖe le ŋkeke ma ke dzi.",
 };
 
 export default ee;

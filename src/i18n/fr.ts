@@ -24,9 +24,12 @@ const fr = {
   hero_description: "Choisissez un plan quotidien, hebdomadaire ou mensuel à partir de 6 GH₵. Rabi collecte par Mobile Money, confirme chaque versement dans votre groupe WhatsApp et verse le solde à la fin de votre cycle.",
   hero_cta: "Rejoindre le plan de Rabi dès 6 GH₵",
   hero_view_plans: "Voir les plans",
-  hero_stat_members: "Membres actifs",
-  hero_stat_saved: "Total épargné",
-  hero_stat_rate: "Taux de réussite",
+  hero_stat_members: "Plus petit plan",
+  hero_stat_saved: "Cycle quotidien",
+  hero_stat_rate: "Où elle répond",
+  hero_stat_members_unit: "par jour, le plus petit plan",
+  hero_stat_saved_unit: "un cycle quotidien, puis vous êtes payé",
+  hero_stat_rate_unit: "Rabi répond elle-meme",
   hero_scroll: "Défiler pour explorer",
 
   // Trust Section
@@ -123,6 +126,23 @@ const fr = {
 
   // WhatsApp
   wa_chat: "Discuter avec Rabi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Avec qui vous épargnez",
+  rabi_heading: "Rabi tient la tontine. Le logiciel écrit seulement.",
+  rabi_body: "Ce n'est pas un fonds et aucune société ne se tient entre vous et elle. C'est la tontine que vous connaissez déjà, avec le carnet remplacé par un registre que vous ouvrez vous-même. Rabi collecte les cotisations, tient le cycle et paie. Si ce n'est pas l'arrangement que vous voulez, mieux vaut le savoir maintenant qu'après votre premier versement.",
+  rabi_role: "Collectrice et fondatrice, Accra",
+  rabi_step_plan_title: "Un plan que vous pouvez payer",
+  rabi_step_plan_body: "Cycles quotidiens, hebdomadaires, de six mois, mensuels et Achiever. Le plus petit est de 6 GH₵ par jour, celui par lequel la plupart commencent.",
+  rabi_step_group_title: "Votre groupe, sur WhatsApp",
+  rabi_step_group_body: "Rabi publie le cycle, confirme chaque cotisation dans le groupe et annonce la date de paiement. Rien n'est convenu dans un endroit que vous ne pouvez pas relire.",
+  rabi_step_record_title: "Votre registre, pas un carnet",
+  rabi_step_record_body: "Les cotisations sont enregistrées sur votre compte, donc l'historique vous appartient et non à une carte qui peut se perdre.",
+  rabi_step_problem_title: "Quand quelque chose va mal",
+  rabi_step_problem_body: "Un retard se discute dans le groupe, comme le feraient un collecteur et un membre. Personne n'est écarté en silence.",
+  rabi_cta_ask: "Parler à Rabi avant d'adhérer",
+  rabi_whatsapp_message: "Bonjour Rabi, je voudrais poser des questions sur les plans d'épargne avant d'adhérer.",
+  rabi_number_line: "Son numéro est {phone}. C'est une vraie ligne, elle répond elle-même, souvent le jour même.",
 };
 
 export default fr;

@@ -12,6 +12,8 @@ import {
   FINANCIAL_SERVICE_JSON_LD,
 } from "@/lib/site";
 import { I18nProvider } from "@/context/i18n-context";
+import { resolveLocale } from "@/i18n/server";
+import { localeTags } from "@/i18n";
 import { ToastProvider } from "@/components/layout/toast-provider";
 import FloatingWhatsApp from "@/components/layout/floating-whatsapp";
 import FloatingTabBar from "@/components/layout/floating-tab-bar";
@@ -117,9 +119,18 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const nonce = headers().get("x-nonce") ?? undefined;
+  /*
+   * The document language, resolved on the server.
+   *
+   * This was a hardcoded `en`, so a visitor who chose Twi got `lang="en"` on
+   * their own translated page and a screen reader pronounced Akan with English
+   * phonetics. It also has to agree with what `rabi.tsx` renders, hence the same
+   * resolver.
+   */
+  const locale = resolveLocale();
   return (
     <html
-      lang="en"
+      lang={localeTags[locale] ?? "en-GH"}
       className={`dark ${inter.variable} ${serif.variable} ${grotesk.variable}`}
       suppressHydrationWarning
     >

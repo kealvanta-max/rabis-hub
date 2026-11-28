@@ -24,9 +24,12 @@ const ga = {
   hero_description: "Tsɔɔ daa gbi, kɔɔyɔɔ kwii, loo nyɔɔŋ kwii he gbɛjianɔ jɛ GH₵6. Rabi buɔ o shika yɛ Mobile Money nɔ, ejɔɔ yɛ WhatsApp kuu lɛ mli, ni etuɔ o nɔ nyɔɔŋ lɛ naa.",
   hero_cta: "Ba Rabi gbɛjianɔ lɛ mli kɛjɛ GH₵6",
   hero_view_plans: "Kɛ dɔŋŋ",
-  hero_stat_members: "Gbɛi ni wɔ mli",
-  hero_stat_saved: "Shishi ni wɔ save",
-  hero_stat_rate: "Sɛɛlɛ",
+  hero_stat_members: "Gbɛjianɔ bibioo",
+  hero_stat_saved: "Ŋkɛ sia ŋkɛ akɔnta",
+  hero_stat_rate: "He ni eyaa he",
+  hero_stat_members_unit: "daa gbi, gbɛjianɔ bibioo lɛ",
+  hero_stat_saved_unit: "ŋkɛ sia ŋkɛ kome, ni atu o nɔ",
+  hero_stat_rate_unit: "Rabi diŋŋ eyeɔ he",
   hero_scroll: "Scroll kɛ lɛ",
 
   // Trust Section
@@ -123,6 +126,23 @@ const ga = {
 
   // WhatsApp
   wa_chat: "Ka Rabi",
+
+  // Who you are saving with (server rendered, no JavaScript)
+  rabi_label: "Mɔ ni okuɔ shika yɛ",
+  rabi_heading: "Rabi kwɛɔ susu lɛ nɔ. Mfiri lɛ kɛŋɔɔ he.",
+  rabi_body: "Wɔnɔ ji susukɔɔdɔ̃ ko, ni susu ko nɔ yɛ o kɛ ɔlɛ teŋ. Susu ni ole lɛ ni, akɛ wolo lɛ tsakemɔ akɔ̃ akɔnta ni ootaŋ otsiɛ. Rabi kwɛɔ shika lɛ nɔ, etsuɔ gbɛjianɔ lɛ he nii, ni etuɔ shika lɛ. Kɛji nɔ ni ootao ji enɛɛɛ ko lɛ, ehi akɛ ooole lɛ amrɔ nɛɛ fe oshika ni ooŋɔ lɛ sɛɛ.",
+  rabi_role: "Shika mɔ ni kɛ gbɛjianɔ tsɔɔlɔ, Accra",
+  rabi_step_plan_title: "Gbɛjianɔ ni oɔnyɛ ohe",
+  rabi_step_plan_body: "Ŋkɛ sia ŋkɛ, kɔɔyɔɔ kwii, nyɔɔŋ ekpaa, nyɔɔŋ sia nyɔɔŋ kɛ Achiever. Nɔ bibioo lɛ ji GH₵6 ŋkɛ sia ŋkɛ, ni no ji nɔ ni mɛi pii hiɛɔ nɔ.",
+  rabi_step_group_title: "Okuu lɛ, yɛ WhatsApp nɔ",
+  rabi_step_group_body: "Rabi woɔ gbɛjianɔ lɛ, ejɔɔ shika ni wɔwoɔ lɛ eko eko nɔ yɛ kuu lɛ mli, ni ewoɔ gbii ni abaatu shika lɛ. Wɔnyɛŋ amu sane ko yɛ he ni obaatɛŋ okane.",
+  rabi_step_record_title: "Okuɔ akɔnta, jeee wolo",
+  rabi_step_record_body: "Wɔŋmaa shika ni owoɔ lɛ yɛ okuɔ akɔnta nɔ, no hewɔ lɛ shika tuu gbɛjianɔ ji okuɔ, jeee kaadi ni baanyɛ ayɔ.",
+  rabi_step_problem_title: "Kɛ nɔ ko ba",
+  rabi_step_problem_body: "Wɔkwɛɔ kɔɔyɔɔ ni ee nɔ yɛ kuu lɛ mli, tamɔ bɔ ni shika mɔ ni kɛ mɛi baawoɔ lɛ feɔ lɛ. Wɔnyɛŋ atswa mɔ ko nɔ kwraa.",
+  rabi_cta_ask: "Bi Rabi akɛ ooba",
+  rabi_whatsapp_message: "Hɛɛ Rabi, miitao mibi sane yɛ shika woɔ gbɛjianɔ lɛ he dani maaba.",
+  rabi_number_line: "Ekuɔ nɔmba ji {phone}. Nɔmba ni yɔɔ diɛŋtsɛ ni eyɛ diɛŋtsɛ ee he, mɛni ji gbi lɛ nɔŋŋ.",
 };
 
 export default ga;
