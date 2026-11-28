@@ -216,3 +216,71 @@ npm audit --omit=dev
 python3 -c "import json;d=json.load(open('package-lock.json'));\
 [print(k,v.get('version')) for k,v in d['packages'].items() if k.endswith('/next')]"
 ```
+
+---
+
+## 6. KYC fixes found with ARTEX (2026-11-28)
+
+ARTEX cannot scan the deployed site from this sandbox (section 2.2), so it was
+pointed at a **production build running locally**, which does exercise the real
+KYC routes. The first attempt failed — ARTEX only speaks port 443, its domain
+validator rejects `host:port`, and binding 443 needs privileges this sandbox does
+not have — so the routes were probed directly instead, which is more precise.
+
+### The finding: a rate-limiter blip blocked every signup photo
+
+`/api/upload` refused every anonymous upload when the shared limiter reported
+itself degraded:
+
+```ts
+const anonymous = !actor;
+const degraded  = budgets.some((entry) => entry.degraded);
+if (anonymous && degraded) → 503 "limiter-unavailable"
+```
+
+**Anonymous is every signup upload**, because the Ghana Card is photographed
+before the account exists. Reproduced on a production build with Upstash
+configured but unreachable:
+
+| request | result |
+|---|---|
+| valid selfie | `503 limiter-unavailable` |
+| empty file | `503 limiter-unavailable` |
+| 5 MB file | `503 limiter-unavailable` |
+| plain text file | `503 limiter-unavailable` |
+
+Every path returned the same thing before validation ran, so neither the member
+nor Rabi could tell an Upstash blip from the site being down. `isPermanent(503)`
+in `cloudinary.ts` then suppressed the client's three-step retry as well.
+
+This contradicted the module the code calls: `src/lib/rate-limit.ts` documents
+having removed exactly this denial.
+
+**Fixed** in `bf33c43` (PR #47). Now degrades to the per-instance counter
+(60/min per device, 600/min per address), still stops a single script, and logs
+the condition instead of hiding it.
+
+After the change, same conditions:
+
+| request | result |
+|---|---|
+| plain text | `415` validation runs |
+| empty file | `400` |
+| room photo | `422` screening rejects |
+| real selfie | `502` reaches Cloudinary (blocked here only by the allowlist) |
+
+### Two earlier KYC causes, fixed in `5cc8a64`
+
+1. `MIN_SKIN_RATIO` was `0.10` while the deepest-complexion fixture measures
+   `9.52%`, so the floor sat **above** a real member. Moved to `0.07`, between
+   the two measured populations (real faces 9.52-72.6%, non-persons 0.00-4.76%).
+2. `screenDeterministically` screened the selfie on colour only, while
+   `/api/upload` had already passed the same bytes with a face detector at
+   `0.877`. The submit path could refuse a selfie the upload path accepted. It
+   now asks the detector first and lets it win.
+
+### Still unverified
+
+Whether these fully resolve the user's live failure. Each removes a proven
+cause, but the deployed site cannot be reached from here, so the final
+confirmation has to come from a real attempt on `rabis-saving-hub.vercel.app`.
