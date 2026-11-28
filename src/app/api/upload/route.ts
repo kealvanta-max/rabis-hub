@@ -293,20 +293,39 @@ export async function POST(request: Request) {
    * outage at Upstash. Anonymous KYC uploads — the ones a script can trigger
    * without any account at all — are refused instead, with a clear reason.
    */
-  const anonymous = !actor;
   const degraded = budgets.some((entry) => entry.degraded);
 
-  if (anonymous && degraded) {
-    console.error(
-      "[upload] refusing anonymous upload: the shared rate limiter is not reachable, so there is no global budget to spend."
-    );
-    return NextResponse.json(
-      {
-        error:
-          "Photo uploads are paused for a moment while we check our connection. Please try again shortly, or send your documents to Rabi on WhatsApp.",
-        code: "limiter-unavailable",
-      },
-      { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "60" } }
+  /*
+   * A degraded shared limiter does NOT stop a member uploading. That guard was
+   * here and it was wrong, in the exact way `rate-limit.ts` already documents:
+   *
+   *   "This used to fail closed... That turns a missing optional dependency into
+   *    a total outage, and the routes it guards are the ones a member cannot
+   *    work around - signup submission, evidence upload..."
+   *
+   * The library was fixed to degrade rather than deny. This route then put the
+   * denial back, scoped to anonymous callers, which is every signup upload,
+   * because a member photographs her Ghana Card before her account exists.
+   *
+   * Reproduced against a production build: with Upstash configured but
+   * unreachable, a valid selfie, an empty file, a 5 MB file and a plain text
+   * file all returned the same 503 `limiter-unavailable`. A member cannot tell
+   * that from "the site is down", and `isPermanent(503)` in `cloudinary.ts`
+   * makes the client give up on the first try instead of retrying. One Upstash
+   * blip was a total, silent KYC outage for every new applicant.
+   *
+   * The protection this was meant to provide still holds: every request is
+   * still counted by the in-process limiter, which is a real per-instance cap
+   * (60 a minute per device, 600 per address) and enough to stop one script
+   * draining Cloudinary. What is lost is the *global* budget, which is a
+   * cost-control property, not a security one. Losing it for the length of an
+   * Upstash outage is the right trade against refusing every real applicant.
+   *
+   * It is logged so the condition is visible instead of silent.
+   */
+  if (degraded && budgets.length > 0) {
+    console.warn(
+      "[upload] shared rate limiter is degraded; using the per-instance counter. Uploads continue."
     );
   }
 
