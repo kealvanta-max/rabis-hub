@@ -197,3 +197,76 @@ describe("client identity", () => {
     expect(a).toBe("errors:unknown");
   });
 });
+
+/*
+ * The outage guard the upload route used to have, and must never get back.
+ *
+ * `rateLimit` degrades on purpose: when Upstash cannot be reached it falls back
+ * to the per-instance counter and reports `degraded: true`, because failing
+ * closed turns a missing optional dependency into a total outage.
+ *
+ * `/api/upload` reintroduced the denial anyway, scoped to anonymous callers,
+ * which is every signup upload. Reproduced against a production build with
+ * Upstash configured but unreachable: a valid selfie, an empty file, a 5 MB
+ * file and a plain text file all returned the same 503 `limiter-unavailable`,
+ * so a member could not tell an Upstash blip from the site being down, and the
+ * client does not retry a 503.
+ */
+describe("a rate-limiter outage must not stop KYC uploads", () => {
+  it("reports degraded rather than denying when the durable limiter cannot be reached", async () => {
+    // Configured, then unreachable: exactly the production outage shape.
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://example.upstash.io");
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "token");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+
+    const { rateLimit } = await load();
+    const result = await rateLimit("upload:v2:ip:203.0.113.77", 600, 60);
+
+    // The important half: the member is still allowed through.
+    expect(result.success).toBe(true);
+    expect(result.backend).toBe("memory");
+    // And the condition is reported, not hidden.
+    expect(result.degraded).toBe(true);
+  });
+
+  it("still enforces a real limit while degraded", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://example.upstash.io");
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "token");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("down", { status: 503 })));
+
+    const { rateLimit } = await load();
+    const key = `upload:v2:dev:degraded-cap-${Math.random()}`;
+    for (let i = 0; i < 3; i += 1) {
+      expect((await rateLimit(key, 3, 60)).success).toBe(true);
+    }
+    expect((await rateLimit(key, 3, 60)).success).toBe(false);
+  });
+
+  it("does not refuse anonymous uploads when the limiter is degraded", async () => {
+    /*
+     * Read the route's source rather than booting it: the behaviour is a branch
+     * that used to return 503 before any validation ran. If that branch comes
+     * back, a limiter blip silently becomes a total KYC outage again.
+     */
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const route = readFileSync(
+      path.join(process.cwd(), "src", "app", "api", "upload", "route.ts"),
+      "utf8"
+    );
+
+    /*
+     * Strip comments before checking. The explanation of this very bug lives in a
+     * comment in that file and names `limiter-unavailable`, so a naive grep on the
+     * raw source fails against the fix it is asserting.
+     */
+    const code = route
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|\s)\/\/[^\n]*/g, " ");
+
+    expect(code).not.toContain("limiter-unavailable");
+    expect(code).not.toMatch(/anonymous\s*&&\s*degraded/);
+    // The degraded condition is still logged so it is visible in production.
+    expect(code).toContain("limiter is degraded");
+  });
+});
