@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Trash2,
@@ -110,6 +110,84 @@ export default function UserDetailModal({
     return `${user.gpsLat.toFixed(6)}, ${user.gpsLng.toFixed(6)}`;
   }, [user]);
 
+  /*
+   * Evidence is stored as a private Cloudinary asset, so the value in the member
+   * record is inert: it has no signature and fetching it returns 401. This asks
+   * the server for short-lived signed links, admin only, valid for five minutes.
+   *
+   * Doing it here rather than in the list means only the member actually being
+   * reviewed is signed, and the links are never held longer than the review.
+   */
+  const [signed, setSigned] = useState<Record<string, { view: string; download: string }>>({});
+  const [signError, setSignError] = useState<string | null>(null);
+  const [signing, setSigning] = useState(false);
+  /**
+   * Result of asking Cloudinary whether it accepts our signature.
+   *
+   * This exists because a signature can be internally consistent and still be
+   * rejected by the account. When that happens Rabi sees broken images with no
+   * explanation, so the panel can prove it in one click instead.
+   */
+  const [check, setCheck] = useState<{ ok: boolean; summary: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const memberId = user?.id;
+  const loadSigned = useCallback(async () => {
+    if (!memberId) return;
+    setSigning(true);
+    setSignError(null);
+    try {
+      const response = await fetch("/api/admin/evidence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ghanaCardFront: user?.ghanaCardFront,
+          ghanaCardBack: user?.ghanaCardBack,
+          passportPhoto: user?.passportPhoto,
+          faceScanVideo: user?.faceScanVideo,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        documents?: Record<string, { view: string; download: string }>;
+        error?: string;
+      };
+      if (!response.ok || !data.ok || !data.documents) {
+        setSignError(data.error || "The documents could not be opened just now.");
+        return;
+      }
+      setSigned(data.documents);
+    } catch {
+      setSignError("Check your connection and try again.");
+    } finally {
+      setSigning(false);
+    }
+  }, [memberId, user?.ghanaCardFront, user?.ghanaCardBack, user?.passportPhoto, user?.faceScanVideo]);
+
+  useEffect(() => {
+    void loadSigned();
+  }, [loadSigned]);
+
+  const verifySigning = useCallback(async () => {
+    const candidate = user?.ghanaCardFront || user?.passportPhoto || "";
+    if (!candidate) return;
+    setChecking(true);
+    setCheck(null);
+    try {
+      const response = await fetch("/api/admin/evidence/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: candidate }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; summary?: string; error?: string };
+      setCheck({ ok: Boolean(data.ok), summary: data.summary || data.error || "No answer from Cloudinary." });
+    } catch {
+      setCheck({ ok: false, summary: "Could not reach the server to run the check." });
+    } finally {
+      setChecking(false);
+    }
+  }, [user?.ghanaCardFront, user?.passportPhoto]);
+
   if (!user) return null;
 
   const mapUrl = gps
@@ -117,9 +195,9 @@ export default function UserDetailModal({
     : null;
 
   const documents = [
-    { label: "Ghana Card · Front", url: user.ghanaCardFront, tag: "OCR" },
-    { label: "Ghana Card · Back", url: user.ghanaCardBack, tag: null },
-    { label: "Passport photo", url: user.passportPhoto, tag: "Face" },
+    { label: "Ghana Card · Front", key: "ghanaCardFront", present: Boolean(user.ghanaCardFront), url: signed.ghanaCardFront?.view ?? "", download: signed.ghanaCardFront?.download ?? "", tag: "OCR" },
+    { label: "Ghana Card · Back", key: "ghanaCardBack", present: Boolean(user.ghanaCardBack), url: signed.ghanaCardBack?.view ?? "", download: signed.ghanaCardBack?.download ?? "", tag: null },
+    { label: "Passport photo", key: "passportPhoto", present: Boolean(user.passportPhoto), url: signed.passportPhoto?.view ?? "", download: signed.passportPhoto?.download ?? "", tag: "Face" },
   ];
 
 
@@ -343,7 +421,7 @@ export default function UserDetailModal({
             <>
               <div className="overflow-hidden rounded-xl border border-white/10 bg-black">
                 <video
-                  src={user.faceScanVideo}
+                  src={signed.faceScanVideo?.view ?? ""}
                   controls
                   playsInline
                   preload="metadata"
@@ -351,7 +429,7 @@ export default function UserDetailModal({
                 />
               </div>
               <a
-                href={user.faceScanVideo}
+                href={signed.faceScanVideo?.download ?? "#"}
                 download
                 className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-gray-400 transition-colors hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60"
               >
@@ -369,6 +447,42 @@ export default function UserDetailModal({
         {/* Documents */}
         <div id="kyc-documents" className="scroll-mt-24">
           <p className="mb-2 text-xs font-semibold text-gray-300">Documents</p>
+          {signError && (
+            <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+              <span className="mt-0.5">⚠</span>
+              <span className="flex-1">
+                {signError}
+                <button
+                  type="button"
+                  onClick={() => void loadSigned()}
+                  className="ml-1 underline underline-offset-2 hover:text-amber-100"
+                >
+                  Try again
+                </button>
+              </span>
+            </div>
+          )}
+          {signing && !signError && (
+            <p className="mb-2 text-[11px] text-gray-400">Opening documents securely…</p>
+          )}
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void verifySigning()}
+              disabled={checking || (!user.ghanaCardFront && !user.passportPhoto)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-gray-300 transition-colors hover:border-emerald-300/40 hover:text-emerald-300 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60"
+            >
+              {checking ? "Checking…" : "Check document access"}
+            </button>
+            {check && (
+              <span
+                role="status"
+                className={check.ok ? "text-[11px] text-emerald-300" : "text-[11px] text-amber-200"}
+              >
+                {check.summary}
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-3 gap-2">
             {documents.map((document) => (
               <figure key={document.label} className="min-w-0">
@@ -383,7 +497,13 @@ export default function UserDetailModal({
                       />
                     </a>
                   ) : (
-                    <span className="grid h-full place-items-center text-[10px] text-gray-400">Not uploaded</span>
+                    <span className="grid h-full place-items-center px-2 text-center text-[10px] text-gray-400">
+                      {document.present
+                        ? signing
+                          ? "Opening…"
+                          : "Could not open"
+                        : "Not uploaded"}
+                    </span>
                   )}
                   {document.tag && document.url && (
                     <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white/80 backdrop-blur">
@@ -392,6 +512,16 @@ export default function UserDetailModal({
                   )}
                 </div>
                 <figcaption className="mt-1 truncate text-[10px] text-gray-400">{document.label}</figcaption>
+                {document.download && (
+                  <a
+                    href={document.download}
+                    download
+                    className="mt-0.5 inline-flex items-center gap-1 text-[10px] text-gray-400 transition-colors hover:text-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60"
+                  >
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    Download
+                  </a>
+                )}
               </figure>
             ))}
           </div>
