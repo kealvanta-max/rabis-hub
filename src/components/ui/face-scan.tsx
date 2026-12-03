@@ -19,7 +19,18 @@ import { cn } from "@/lib/utils";
 import { CssVarBox } from "@/components/ui/css-var-box";
 
 interface FaceScanProps {
-  onComplete: (videoUrl: string) => void;
+  /**
+   * `observations` is what the on-device model actually saw during the clip.
+   *
+   * It is a claim by the browser and the server knows that: it signs it against
+   * the clip's digest and treats it as corroboration, never as proof. Sending it
+   * is still worth doing, because a clip submitted with no observations at all
+   * is refused, so skipping the check is no longer a shortcut.
+   */
+  onComplete: (
+    videoUrl: string,
+    observations?: { faceFrames: number; smiled: boolean; blinked: boolean }
+  ) => void;
   /** Called when the member cannot use a camera; an admin reviews manually. */
   onManualReview?: (reason: string) => void;
 }
@@ -70,6 +81,14 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  /**
+   * What the detection loop observed, shared with the uploader.
+   *
+   * The two live in different closures - the loop runs inside the camera effect
+   * and the upload runs in its own callback - so a ref is what carries the
+   * numbers from one to the other without re-running the effect.
+   */
+  const observedRef = useRef({ faceFrames: 0, smiled: false, blinked: false });
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const rafRef = useRef<number | null>(null);
   const timersRef = useRef<number[]>([]);
@@ -146,7 +165,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
         setStatus("done");
         setProgress(100);
         teardown();
-        onComplete(url);
+        onComplete(url, observedRef.current);
       } catch (error) {
         console.error("Liveness upload failed:", error);
         setStatus("error");
@@ -313,6 +332,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
 
           if (shapes && shapes.length) {
             lastFaceAt = performance.now();
+            observedRef.current.faceFrames += 1;
             const scoreOf = (name: string) =>
               shapes.find((shape) => shape.categoryName === name)?.score ?? 0;
             const smile = Math.max(scoreOf("mouthSmileLeft"), scoreOf("mouthSmileRight"));
@@ -322,6 +342,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
               setProgress(Math.min(Math.round(smile * 100), 100));
               if (smile > 0.5) {
                 smileDone = true;
+                observedRef.current.smiled = true;
                 setProgress(0);
                 setStatus("blink");
                 timersRef.current.push(
@@ -335,6 +356,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
               }
             } else if (blink > 0.35) {
               blinkedOnce = true;
+              observedRef.current.blinked = true;
               setProgress(0);
               startClipRecording();
               return;

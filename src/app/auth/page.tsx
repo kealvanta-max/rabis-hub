@@ -251,8 +251,15 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
   >({});
   const [livenessMode, setLivenessMode] = useState<"video" | "manual_review" | null>(null);
 
-  // Math Captcha State
-  const [mathObj, setMathObj] = useState({ a: 0, b: 0 });
+  /*
+   * Captcha state.
+   *
+   * The puzzle is no longer invented here. The server issues it and remembers a
+   * signed token, because a challenge created in React was never presented to a
+   * script that posted straight to /api/signup/submit.
+   */
+  const [captchaQuestion, setCaptchaQuestion] = useState("");
+  const [captchaToken, setCaptchaToken] = useState("");
   const [mathAns, setMathAns] = useState("");
   const [mathError, setMathError] = useState<string | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -276,14 +283,28 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
     stepHeadingRef.current?.focus();
   }, [step]);
 
-  /** Ask a fresh question. Called on mount and after every wrong answer. */
-  const newMathQuestion = useCallback(() => {
-    setMathObj({ a: Math.floor(Math.random() * 5) + 1, b: Math.floor(Math.random() * 5) + 1 });
+  /** Ask the server for a fresh puzzle. Called on mount and after a wrong answer. */
+  const newMathQuestion = useCallback(async () => {
     setMathAns("");
+    setCaptchaQuestion("");
+    setCaptchaToken("");
+    try {
+      const response = await fetch("/api/captcha/challenge", { cache: "no-store" });
+      const data = (await response.json()) as { ok?: boolean; token?: string; question?: string };
+      if (!response.ok || !data.ok || !data.token || !data.question) {
+        setMathError("The security question could not load. Please reload the page.");
+        return;
+      }
+      setCaptchaToken(data.token);
+      setCaptchaQuestion(data.question);
+      setMathError(null);
+    } catch {
+      setMathError("The security question could not load. Please reload the page.");
+    }
   }, []);
 
   useEffect(() => {
-    newMathQuestion();
+    void newMathQuestion();
   }, [newMathQuestion]);
 
   // Handle planId from URL
@@ -348,11 +369,42 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    */
   const canStep3 = Boolean(documentsReady || documentsDeferred);
   const canStep4 = Boolean(form.faceScanVideo) || livenessMode === "manual_review";
-  const mathPassed = mathAns.trim() === (mathObj.a + mathObj.b).toString();
+  /*
+   * The answer is not checked here any more: the server holds the hash and
+   * verifies it. Locally we only require that something was typed, so the member
+   * gets told to answer before a round trip.
+   */
+  const mathPassed = mathAns.trim().length > 0;
 
-  const handleFaceScanComplete = useCallback((url: string) => {
-    setForm((prev) => ({ ...prev, faceScanVideo: url }));
-  }, []);
+  const handleFaceScanComplete = useCallback(
+    (url: string, observations?: { faceFrames: number; smiled: boolean; blinked: boolean }) => {
+      setForm((prev) => ({ ...prev, faceScanVideo: url }));
+      if (observations) {
+        /*
+         * The signature has to come from the server: a secret in the browser is
+         * not a secret. The server signs the observations against this clip's
+         * URL, and submit later checks it. If this call fails the proof is simply
+         * absent, which makes submit refuse the clip and tell the member to
+         * record again — the safe direction.
+         */
+        void fetch("/api/kyc/liveness-seal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clip: url, ...observations }),
+        })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((data: { ok?: boolean; proof?: string } | null) => {
+            if (data?.ok && data.proof) {
+              setForm((prev) => ({ ...prev, livenessProof: data.proof as string }));
+            }
+          })
+          .catch(() => {
+            /* No proof means submit refuses the clip; nothing is silently accepted. */
+          });
+      }
+    },
+    []
+  );
 
   const goToStep3 = useCallback(() => setStep(3), []);
 
@@ -364,8 +416,8 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
      * the field and asks a new question.
      */
     if (!mathPassed) {
-      setMathError("Incorrect answer, please try again.");
-      newMathQuestion();
+      setMathError("Please answer the security question.");
+      void newMathQuestion();
       requestAnimationFrame(() => mathInputRef.current?.focus());
       return;
     }
@@ -428,6 +480,14 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
            */
           selfieCaptureMode: form.captureMode || "",
           faceScanVideo: form.faceScanVideo || "",
+          /*
+           * The server checks the answer. The token names the puzzle it issued,
+           * so the answer means nothing without it, and the token has an expiry.
+           */
+          captchaToken,
+          captchaAnswer: mathAns.trim(),
+          /* Observations the browser made during the check, signed server-side. */
+          livenessProof: form.livenessProof || "",
           documentsDeferred,
           gpsLat: gpsData?.lat ?? 0,
           gpsLng: gpsData?.lng ?? 0,
@@ -1047,7 +1107,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             <h3 className="text-white font-bold mb-2">Human Verification</h3>
             <p className="text-gray-400 text-sm mb-3">For security, please solve this quick math problem.</p>
             <div className="flex items-center gap-3">
-              <span className="text-xl font-bold font-display text-primary">{mathObj.a} + {mathObj.b} = </span>
+              <span className="text-xl font-bold font-display text-primary">{captchaQuestion || "…"} = </span>
               <input
                 ref={mathInputRef}
                 type="number"

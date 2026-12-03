@@ -212,6 +212,14 @@ export interface RegistrationData {
    */
   captureMode?: string;
   faceScanVideo?: string;
+  /**
+   * Browser observations from the face check, signed by the server.
+   *
+   * Kept in the signup form and sent once with the application. It is not a
+   * secret and it is not proof on its own: the submit route verifies the
+   * signature and the clip it is bound to, then records the verified outcome.
+   */
+  livenessProof?: string;
   gpsLat: number;
   gpsLng: number;
   gpsAddress: string;

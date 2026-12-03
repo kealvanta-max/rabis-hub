@@ -97,10 +97,25 @@ describe("admin pending queue", () => {
 });
 
 describe("math captcha", () => {
-  it("says the answer was wrong, in red, and asks a new question", () => {
-    expect(authPage).toContain("Incorrect answer, please try again.");
-    expect(authPage).toContain("newMathQuestion()");
+  it("asks the server for the question and sends the answer with the signup", () => {
+    /*
+     * This used to assert a React-to-React comparison ("Incorrect answer, please
+     * try again." on a locally generated sum). That challenge was never seen by
+     * the server, so a script posting straight to /api/signup/submit skipped it
+     * entirely. The question now comes from /api/captcha/challenge and the answer
+     * is checked there.
+     */
+    expect(authPage).toContain("/api/captcha/challenge");
+    expect(authPage).toContain("captchaToken");
+    expect(authPage).toContain("captchaAnswer");
+    // It must no longer decide correctness in the browser.
+    expect(authPage).not.toContain("(mathObj.a + mathObj.b)");
     expect(authPage).toContain('role="alert"');
+  });
+
+  it("asks a fresh question after a refusal", () => {
+    expect(authPage).toContain("newMathQuestion()");
+    expect(authPage).toContain("Please answer the security question.");
   });
 
   it("is not a dead disabled button", () => {
