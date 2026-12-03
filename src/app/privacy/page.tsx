@@ -46,7 +46,7 @@ export default function PrivacyPolicyPage() {
                     <li><span className="text-gray-300">Passport-style photo or clear selfie</span>, to confirm you are who you say you are</li>
                   </ul>
                   <p className="text-sm text-gray-400 mt-2">
-                    These images are stored through Cloudinary. Their media URLs may be accessible to anyone who obtains the URL, so treat them as sensitive. When a vision provider is configured, the Ghana Card images and selfie may also be sent to Google Gemini, Groq, or OpenRouter for automated risk screening. The screening may flag a possible face, card-appearance, face-consistency, or copy/screen concern, but it cannot establish identity, liveness, or official Ghana Card authenticity. Uncertain or unavailable checks go to manual review; Rabi reviews every application before approval. Provider processing may occur outside Ghana and is subject to that provider&apos;s terms and retention practices.
+                    These images are stored through Cloudinary. Their media URLs may be accessible to anyone who obtains the URL, so treat them as sensitive. <strong className="text-gray-200">Your Ghana Card, selfie and identity video are never sent to an artificial-intelligence provider or any other third party for automated screening.</strong> They are checked only by software that runs on our own servers, and then by Rabi herself, who reviews every application by eye before approval is given. No automated system approves or rejects an application on its own. Cloudinary&apos;s processing may occur outside Ghana and is subject to Cloudinary&apos;s terms and retention practices.
                   </p>
                 </div>
 
@@ -97,7 +97,7 @@ export default function PrivacyPolicyPage() {
                 <li><span className="text-gray-300">You</span> can see your own profile, documents, and status on your dashboard</li>
                 <li><span className="text-gray-300">Our admin team</span> can see all member data to manage approvals, plans, and WhatsApp group assignments</li>
                 <li><span className="text-gray-300">Other members</span> can only see your approved testimonials (name, photo, plan, and review text)</li>
-                <li><span className="text-gray-300">Service providers</span> such as Firebase, Cloudinary, and (when configured) Google Gemini, Groq, or OpenRouter process the data needed to provide storage and screening. Their processing may occur outside Ghana and is governed by their own terms and retention practices.</li>
+                <li><span className="text-gray-300">Service providers</span> such as Firebase and Cloudinary process the data needed to provide accounts and storage. They receive your files for storage only; they do not analyse your documents, and no AI provider is given access to them. Their processing may occur outside Ghana and is governed by their own terms and retention practices.</li>
                 <li>We do not sell or rent your personal information. We disclose it to others only for these services or when required by Ghanaian law.</li>
               </ul>
             </section>

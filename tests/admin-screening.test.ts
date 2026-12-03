@@ -160,12 +160,16 @@ describe("the record the panel reads is actually written", () => {
     expect(types).toContain("kycScreeningChecks?:");
   });
 
-  it("keeps the signals, not only the verdict", () => {
-    expect(submit).toContain("signals: visionResult.signals ?? null");
-    expect(types).toContain("signals?: {");
-  });
-
-  it("stamps when the check ran", () => {
-    expect(submit).toContain("at: new Date().toISOString()");
+  it("writes a verdict that says manual review is intended", () => {
+    /*
+     * There is no model any more, so there are no provider signals to persist.
+     * What must survive is the explicit record of *why* an application is
+     * waiting, so Rabi is never told a member looks suspicious when the truth is
+     * simply that a human has not looked yet.
+     */
+    expect(submit).toContain("manual-review-pivot");
+    expect(submit).toContain("human-review-required");
+    expect(submit).toContain("kycScreeningChecks: screeningChecks");
+    expect(types).toContain("kycScreeningChecks?:");
   });
 });

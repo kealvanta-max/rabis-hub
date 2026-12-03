@@ -4,8 +4,6 @@ import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { UPLOAD_FOLDER } from "@/lib/file-kind";
 import { authenticateRequest } from "@/lib/server-auth";
 import { adminFirestore } from "@/lib/server-firestore";
-import { kycVisionConfigured, screenKycImages, type VisionScreening } from "@/lib/kyc-vision";
-import { rejectionMessage } from "@/lib/kyc-vision-policy";
 import { screenDeterministically, readCardIdentity } from "@/lib/kyc-deterministic";
 import { checkIdentityAgainstCard } from "@/lib/kyc-identity-check";
 import { assessCardRisk, type CardRiskAssessment } from "@/lib/kyc-fraud-signals";
@@ -252,8 +250,6 @@ export async function POST(request: Request) {
    */
   let nameVerdict: "match" | "partial" | "mismatch" | "inconclusive" = "inconclusive";
   const digests: Record<string, EvidenceDigest> = {};
-  const visionConfigured = kycVisionConfigured();
-  let visionResult: VisionScreening | null = null;
   if (!documentsDeferred) {
     try {
       const [frontDigest, backDigest, selfieDigest] = await Promise.all([
@@ -524,79 +520,43 @@ export async function POST(request: Request) {
    *                be the reason a real applicant is blocked, but it must also
    *                never be recorded as a pass.
    */
-  if (visionConfigured && !documentsDeferred) {
-    const ready = [digests.front, digests.back, digests.selfie].every(
-      (image) => image?.base64 && image.bytes <= 3 * 1024 * 1024
-    );
-    if (!ready) {
-      screeningState = "verification_unavailable";
-      screeningReasons = ["vision-evidence-unavailable", "manual-review-required"];
-    } else {
-      visionResult = await screenKycImages([
-        { mime: digests.front.mime, base64: digests.front.base64 as string },
-        { mime: digests.back.mime, base64: digests.back.base64 as string },
-        { mime: digests.selfie.mime, base64: digests.selfie.base64 as string },
-      ]);
-
-      screeningChecks = {
-        vision: {
-          state: visionResult.state,
-          provider: visionResult.provider ?? null,
-          model: visionResult.model ?? null,
-          reasons: visionResult.reasons,
-          signals: visionResult.signals ?? null,
-          durationMs: visionResult.durationMs ?? null,
-          attempts: visionResult.attempts ?? [],
-          at: new Date().toISOString(),
-        },
-      };
-
-      /*
-       * Lift the screen finding out of the vision result before the rejection
-       * branch, so it reaches the risk rule whether the model refused or merely
-       * flagged. `classifyVisionSignals` sets it for card scope without
-       * rejecting, which is exactly the case the owner wanted Rabi to see.
-       */
-      screenPhoto = visionResult.screenPhoto === true ||
-        visionResult.reasons.some((reason) => /photo-of-a-screen|card-is-a-photo-of-a-screen/i.test(reason));
-
-      if (visionResult.state === "rejected") {
-        console.info("[signup] screening refused an application", {
-          uid: actor.uid,
-          provider: visionResult.provider,
-          reasons: visionResult.reasons,
-        });
-        return NextResponse.json(
-          {
-            error: rejectionMessage(visionResult.reasons),
-            code: "kyc-screening-rejected",
-            reasons: visionResult.reasons,
-            retryable: true,
-          },
-          { status: 422, headers: { "Cache-Control": "no-store" } }
-        );
-      }
-
-      screeningState = visionResult.state;
-      screeningReasons = [...visionResult.reasons];
-    }
-  } else if (!documentsDeferred) {
-    // No vision key configured at all: be explicit rather than vague.
-    screeningState = "verification_unavailable";
-    screeningReasons = ["vision-provider-not-configured", "manual-review-required"];
-  }
-
- else if (!documentsDeferred && !visionResult && screeningState === "manual_review_required" && screeningReasons.includes("human-review-required")) {
-    screeningReasons = ["screening-service-not-configured", "manual-review-required"];
+  /*
+   * Manual-review pivot.
+   *
+   * Nothing here sends a Ghana Card, a selfie or a video to a third party any
+   * more. Gemini and OpenRouter are gone; the only automated checks left run on
+   * this server and are deterministic:
+   *
+   *   - the local face detector, which refuses frames with no person in them
+   *   - card geometry and printed-content checks
+   *   - MRZ and printed-number comparison
+   *   - the perceptual hash for duplicate evidence
+   *
+   * Every application that survives those now goes to Rabi, by design rather
+   * than as a fallback. That is the state that used to mean "the AI was
+   * unavailable"; it is now the normal, intended path, so it is recorded with a
+   * reason that says exactly that instead of implying the member is suspicious.
+   *
+   * `verification_unavailable` is deliberately NOT used here. It implied a
+   * broken check and sent Rabi looking in the wrong place. Manual review is not
+   * a degraded state.
+   */
+  if (!documentsDeferred) {
+    screeningState = "manual_review_required";
+    screeningReasons = ["human-review-required", "manual-review-pivot"];
   }
 
   /*
    * Gate 1.5: the two-signal decision, now that every input exists.
    *
-   * Vision has run by this point, so `screenPhoto`, the template finding, the
-   * MRZ result and the name comparison are all known. This is the only place a
-   * machine is allowed to refuse without asking Rabi, and it may do so only
-   * when two independent signals agree.
+   * The deterministic checks have all run by this point, so the template
+   * finding, the MRZ result and the name comparison are known. This is the only
+   * place a machine is allowed to refuse without asking Rabi, and it may do so
+   * only when two independent signals agree.
+   *
+   * Since the manual-review pivot there is no vision verdict to contribute a
+   * `screenPhoto` signal, so that input is always false here. The rule itself is
+   * unchanged: it still needs two independent agreeing signals.
    */
   if (!documentsDeferred) {
     const deterministicChecks = screeningChecks.deterministic as

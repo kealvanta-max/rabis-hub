@@ -10,8 +10,6 @@ import {
   UPLOAD_FOLDER,
   type FileKind,
 } from "@/lib/file-kind";
-import { kycVisionConfigured, screenSelfie } from "@/lib/kyc-vision";
-import { rejectionMessage, type ScreeningState } from "@/lib/kyc-vision-policy";
 import {
   centralFaceBox,
   decodeToGrid,
@@ -209,33 +207,6 @@ function deterministicMessage(reasons: string[]): string {
     return "We could not see a card in that photo. Fill the frame with the whole card, flat and in focus.";
   }
   return "We could not accept that photo. Please take it again with the camera, in good light.";
-}
-
-/**
- * Run the AI provider over an already-screened image.
- *
- * Separate from POST so the order can be fixed: this runs BEFORE the file is sent
- * to Cloudinary. See the note at the upload call for why that matters.
- */
-async function screenWithProviders(
-  buffered: Buffer,
-  mime: string,
-  purpose: string
-): Promise<
-  | { rejected: false; state: ScreeningState; reasons: string[]; provider: string | null }
-  | { rejected: true; reasons: string[]; provider: string | null }
-> {
-  const payload = { mime: mime || "image/jpeg", base64: buffered.toString("base64") };
-  const screening = await screenSelfie(payload, purpose === "selfie" ? "selfie" : "document");
-  if (screening.state === "rejected") {
-    return { rejected: true, reasons: screening.reasons, provider: screening.provider ?? null };
-  }
-  return {
-    rejected: false,
-    state: screening.state,
-    reasons: screening.reasons,
-    provider: screening.provider ?? null,
-  };
 }
 
 export async function POST(request: Request) {
@@ -443,7 +414,7 @@ export async function POST(request: Request) {
    * mode is on.
    */
 
-  let screened: { state: ScreeningState; reasons: string[]; provider: string | null } | null = null;
+  let screened: { state: "manual_review_required"; reasons: string[] } | null = null;
 
   if (kind === "image") {
     /*
@@ -465,33 +436,18 @@ export async function POST(request: Request) {
       );
     }
 
-    const provider = await screenWithProviders(buffered, file.type, purpose);
-    if (provider.rejected) {
-      console.info("[upload] refused before storage by provider", {
-        purpose,
-        reasons: provider.reasons,
-        provider: provider.provider,
-      });
-      return NextResponse.json(
-        {
-          error: rejectionMessage(provider.reasons),
-          code: "kyc-selfie-rejected",
-          screening: "rejected",
-          reasons: provider.reasons,
-        },
-        { status: 422, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
     /*
-     * Deterministic reasons are merged rather than discarded. When the screen
-     * could not confirm a face, that is the most useful thing Rabi can be told,
-     * and it used to be thrown away as soon as the provider returned its own
-     * (usually empty) list.
+     * Manual-review pivot: no identity document is sent to an AI provider any
+     * more. Screening here is deterministic and local (see `deterministicMessage`
+     * above); every application is decided by Rabi.
+     *
+     * The deterministic reasons are still recorded, because when the local
+     * screen could not confirm a face that is the most useful thing Rabi can be
+     * told before she opens the card.
      */
-    const reasons = [...deterministic.reasons, ...provider.reasons];
+    const reasons = [...deterministic.reasons];
     if (deterministic.note) reasons.push(deterministic.note);
-    screened = { state: provider.state, reasons, provider: provider.provider };
+    screened = { state: "manual_review_required", reasons };
   }
 
   const body = new FormData();
@@ -530,9 +486,8 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           secure_url: data.secure_url,
-          screening: screened.state satisfies ScreeningState,
+          screening: screened.state,
           reasons: screened.reasons,
-          provider: screened.provider,
         },
         { headers: { "Cache-Control": "no-store" } }
       );

@@ -189,12 +189,15 @@ describe("upload-time screening covers every image slot", () => {
   it("screens any image, not just the one labelled selfie", () => {
     /*
      * `purpose` is client-declared, so gating on it let a script upload a dog as
-     * `purpose: "document"` and skip screening. The submission route still
-     * screens the real bytes, so this was never a way to become a member — but a
-     * refused photo should not be written to storage at all.
+     * `purpose: "document"` and skip screening. A refused photo should not be
+     * written to storage at all.
+     *
+     * Since the manual-review pivot the screening is deterministic and local, so
+     * the assertion follows `purpose` into that check rather than into the AI
+     * provider call it used to make.
      */
     expect(route).toMatch(/if \(kind === "image"\) \{/);
-    expect(route).toContain("purpose === \"selfie\" ? \"selfie\" : \"document\"");
+    expect(route).toContain("judgeUploadedImage(buffered, purpose)");
   });
 
   it("screens BEFORE anything reaches Cloudinary", () => {

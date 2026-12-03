@@ -170,16 +170,16 @@ describe("server-side identity checks", () => {
     );
   });
 
-  it("runs the deterministic checks before any model is asked", () => {
+  it("runs the deterministic checks and asks no model at all", () => {
     /*
-     * Order matters and this is the assertion for it. The deterministic pass is
-     * a fact about the bytes; the model is an opinion. On a tie the fact wins,
-     * and the fact is cheaper and offline.
+     * Order used to matter: the deterministic pass ran first, then a model gave
+     * an opinion. Since the manual-review pivot there is no model to ask, so the
+     * meaningful assertion is the stronger one — the deterministic check is
+     * present and no third-party screening call is made from this route.
      */
-    expect(signup.indexOf("screenDeterministically(")).toBeGreaterThan(-1);
-    expect(signup.indexOf("screenDeterministically(")).toBeLessThan(
-      signup.indexOf("screenKycImages(")
-    );
+    expect(signup).toContain("screenDeterministically(");
+    expect(signup).not.toContain("screenKycImages(");
+    expect(signup).not.toMatch(/from "@\/lib\/kyc-vision"/);
   });
 
   it("refuses an outright rejection and still requires a human", () => {
@@ -189,9 +189,23 @@ describe("server-side identity checks", () => {
     expect(signup).toContain('status: "pending"');
   });
 
-  it("never records an AI outage as a pass", () => {
-    expect(signup).toContain("verification_unavailable");
+  it("records manual review as the intended path, not a failure", () => {
+    /*
+     * `verification_unavailable` used to mean "the AI did not answer", which
+     * read to Rabi as a fault. Manual review is now the designed destination for
+     * every application, so it carries a reason that says so.
+     */
+    expect(signup).toContain('screeningState = "manual_review_required"');
+    expect(signup).toContain("manual-review-pivot");
     expect(signup).not.toContain('screeningState = "screened_pass"');
+    /*
+     * `verification_unavailable` legitimately survives for the *local* layer: if
+     * the OCR engine is missing, the card number genuinely could not be read.
+     * What must never come back is assigning that state because a remote AI
+     * provider was unconfigured or did not answer.
+     */
+    expect(signup).not.toContain("vision-provider-not-configured");
+    expect(signup).not.toContain("vision-evidence-unavailable");
   });
 
   it("records a name or date disagreement for Rabi instead of refusing", () => {
@@ -228,13 +242,14 @@ describe("server-side identity checks", () => {
     }
   });
 
-  it("can prove the vision credentials from production", () => {
+  it("proves the local screening layer from production instead of an AI key", () => {
     expect(diagnose).toContain("if (!actor.admin)");
-    // It must exercise the real screening path with a synthetic image, so the
-    // answer describes the deployed key rather than the presence of a variable.
-    expect(diagnose).toContain("screenSelfie(");
-    expect(diagnose).toContain("visionProviderNames()");
-    // A grey square must not be reported as a human face.
-    expect(diagnose).toContain('result.signals?.subject === "human_face"');
+    // There is no remote provider left to prove, so it must prove the checks that
+    // now decide whether an application is worth Rabi's time.
+    expect(diagnose).toContain("judgeSelfiePhoto(");
+    expect(diagnose).toContain("deterministicEngineStatus()");
+    // A blank grey square must still be refused for having no person in it.
+    expect(diagnose).toContain("rejectedBlankSquare");
+    expect(diagnose).toContain("aiUsed: false");
   });
 });

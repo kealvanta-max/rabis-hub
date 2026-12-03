@@ -94,10 +94,17 @@ describe("capability probe", () => {
     expect(email.state).toBe("off");
   });
 
-  it("treats a missing AI provider as supported", async () => {
+  it("reports that no third-party AI is used, as a fact rather than a gap", async () => {
+    /*
+     * This probe used to report whether a provider key existed, and "no key" was
+     * shown as an optionally-supported state. There is no provider any more, so
+     * the panel must state the privacy guarantee plainly instead of implying it
+     * could be switched back on.
+     */
     const { vision } = await probeCapabilities("vision");
     expect(vision.state).toBe("off");
-    expect(vision.summary).toContain("supported state");
+    expect(vision.summary).toContain("No third-party AI is used");
+    expect(vision.memberImpact).toContain("local face detector");
   });
 
   it("warns that in-memory rate limits leak", async () => {

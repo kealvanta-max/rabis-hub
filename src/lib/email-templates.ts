@@ -291,6 +291,7 @@ export function newMemberAlertEmail({
       `<strong>Plan:</strong> ${escapeHtml(planLabel || "Not provided")}`,
       when ? escapeHtml(when) : "",
       "Open the admin dashboard to check the Ghana Card, the selfie and the card number, then approve or reject.",
+      "<strong>We promise every applicant an answer within 24 hours.</strong> This one is still waiting.",
     ].filter(Boolean),
     cta: { label: "Review the application", href: dashboardUrl || `${siteUrl()}/admin` },
   });
@@ -303,6 +304,8 @@ export function newMemberAlertEmail({
     `Phone: ${phone || "Not provided"}`,
     `Plan: ${planLabel || "Not provided"}`,
     when,
+    "",
+    "We promise every applicant an answer within 24 hours. This one is still waiting.",
     "",
     "Review it: " + (dashboardUrl || `${siteUrl()}/admin`),
     "",

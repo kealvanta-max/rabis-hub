@@ -34,7 +34,6 @@ import {
   centralFaceBox,
   type RgbGrid,
 } from "@/lib/kyc-deterministic";
-import { visionProviderNames } from "@/lib/kyc-vision";
 
 export type CapabilityState = "ready" | "degraded" | "broken" | "off";
 
@@ -257,22 +256,19 @@ const faceCheck: Probe = async () => {
   }
 };
 
-/** Which AI providers have a key present. Presence only: never a call. */
-const vision: Probe = async () => {
-  const names = visionProviderNames();
-  if (names.length === 0) {
-    return {
-      state: "off",
-      summary: "No AI provider is configured. That is a supported state, not a fault.",
-      memberImpact:
-        "Every application goes to Rabi with the deterministic checks attached. Nothing is refused automatically.",
-    };
-  }
-  return {
-    state: "ready",
-    summary: `Configured: ${names.join(", ")}. Key presence only; the KYC diagnose screen makes a real call.`,
-  };
-};
+/**
+ * Third-party AI screening.
+ *
+ * Removed in the manual-review pivot. This stays as a probe so the admin status
+ * page states plainly that no document leaves the server, rather than showing a
+ * provider as "off" and implying it could be switched on.
+ */
+const vision: Probe = async () => ({
+  state: "off",
+  summary: "No third-party AI is used. Identity documents never leave this server.",
+  memberImpact:
+    "Every application is reviewed by Rabi. The local face detector still refuses frames with no person in them.",
+});
 
 /** Rate limiting: durable, or per-instance memory (which leaks on Vercel). */
 const rateLimiting: Probe = async () => {
