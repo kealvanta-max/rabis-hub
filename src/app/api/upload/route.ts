@@ -4,7 +4,6 @@ import { rateLimit, type RateLimitResult } from "@/lib/rate-limit";
 import { authenticateRequest } from "@/lib/server-auth";
 import {
   explainCloudinaryError,
-  kindFromMime,
   MAX_UPLOAD_BYTES,
   sniffFileKind,
   UPLOAD_FOLDER,
@@ -125,7 +124,29 @@ async function judgeUploadedImage(
    * an accepted photo. Decoding in-process removes the failure mode entirely.
    */
   const grid = await decodeToGrid(new Uint8Array(bytes));
-  if (!grid) return { state: "ok", reasons: [] };
+  if (!grid) {
+    /*
+     * Undecodable bytes are a refusal, not a pass.
+     *
+     * This returned `{ state: "ok" }`, on the reasoning that a decode failure
+     * should never refuse a real member. The effect was the opposite of the
+     * intent: anything the decoder could not read — a corrupt JPEG, a truncated
+     * file, a format the decoder does not support — skipped screening entirely
+     * and was written to storage. A script only had to send bytes that fail to
+     * decode and it never met the face check at all.
+     *
+     * The bytes have already passed the magic-number check to reach here, so a
+     * decode failure now means the file is damaged or is not the image it
+     * claimed to be. Refusing it is safe for real members too: their phones
+     * produce decodable files, and a member whose photo cannot be read would
+     * otherwise be approved on an image nobody could look at.
+     */
+    return {
+      state: "rejected",
+      reasons: ["undecodable-image"],
+      note: "The photo could not be read. Ask the member to take it again with the camera.",
+    };
+  }
 
   const box = centralFaceBox();
 
@@ -381,7 +402,19 @@ export async function POST(request: Request) {
    */
   const buffered = Buffer.from(await file.arrayBuffer());
   const head = new Uint8Array(buffered.subarray(0, 64));
-  const kind: FileKind | null = sniffFileKind(head) ?? kindFromMime(file.type);
+  /*
+   * The bytes decide, and they decide alone.
+   *
+   * This used to be `sniffFileKind(head) ?? kindFromMime(file.type)`, which read
+   * naturally and was a bypass. `sniffFileKind` returns null for "not an image
+   * or video", and `??` then fell through to the client's own `file.type` — so
+   * bytes that had just failed the magic-number check were accepted on the
+   * sender's word. A script posting text with `type: image/jpeg` reached storage.
+   *
+   * `null` from the sniffer is a verdict, not a missing value. It is never
+   * overridden by something the caller claims about itself.
+   */
+  const kind: FileKind | null = sniffFileKind(head);
 
   if (!kind) {
     return NextResponse.json(

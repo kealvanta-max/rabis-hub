@@ -241,3 +241,54 @@ describe("upload-time screening covers every image slot", () => {
     expect(route).toContain('"document"');
   });
 });
+
+describe("a compromised client cannot talk its way past the server", () => {
+  const route = readFileSync(new URL("../src/app/api/upload/route.ts", import.meta.url), "utf8");
+  /*
+   * These are the bypasses that actually worked against a production build.
+   * Everything here assumes the browser is hostile: no JavaScript from the app
+   * runs, the attacker posts straight to /api/upload with curl.
+   */
+
+  it("never lets the client's mime type override the bytes", () => {
+    /*
+     * `sniffFileKind(head) ?? kindFromMime(file.type)` read as defensive
+     * fallback and was a hole: the sniffer returns null for "not an image", and
+     * `??` fell through to the sender's own claim. Text posted with
+     * `type: image/jpeg` reached storage.
+     */
+    /*
+     * Assert on code with comments stripped: this file's own explanation quotes
+     * the old expression, and a naive grep matches the comment describing the
+     * bug rather than the bug.
+     */
+    const code = route
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/(^|\s)\/\/[^\n]*/g, " ");
+    expect(code).toContain("sniffFileKind(head)");
+    expect(code).not.toContain("kindFromMime");
+  });
+
+  it("refuses bytes it cannot decode instead of skipping screening", () => {
+    /*
+     * `if (!grid) return { state: "ok" }` meant any undecodable payload — a
+     * truncated JPEG, a corrupt file, an unsupported format — bypassed the face
+     * check completely. The check failed open.
+     */
+    expect(route).not.toContain('if (!grid) return { state: "ok"');
+    expect(route).toContain('reasons: ["undecodable-image"]');
+  });
+
+  it("runs the face model on the original bytes, server side", () => {
+    // Not a browser call, not a client claim: detection happens here.
+    expect(route).toContain("detectFaces(");
+    expect(route).toContain("judgeSelfieWithDetection(");
+  });
+
+  it("screens before anything is written to storage", () => {
+    const screen = route.indexOf("judgeUploadedImage(");
+    const upload = route.indexOf("/upload`");
+    expect(screen).toBeGreaterThan(-1);
+    expect(screen).toBeLessThan(upload);
+  });
+});
