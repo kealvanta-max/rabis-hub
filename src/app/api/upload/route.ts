@@ -439,7 +439,23 @@ export async function POST(request: Request) {
    * screening, under the shared rate limits above, are ever sent to Cloudinary.
    */
   const timestamp = String(Math.floor(Date.now() / 1000));
-  const params: Record<string, string> = { folder: UPLOAD_FOLDER, timestamp };
+  const params: Record<string, string> = {
+    folder: UPLOAD_FOLDER,
+    timestamp,
+    /*
+     * Identity documents are uploaded as authenticated assets, never public ones.
+     *
+     * A public Cloudinary delivery URL is a bearer token: anyone who obtains it
+     * can read a stranger's Ghana Card, and the URL never expires. `type:
+     * authenticated` makes the asset unreadable without a signature, so a leaked
+     * link, a forwarded message or a browser history entry is worthless on its
+     * own.
+     *
+     * The value is part of the signed parameter set below, so a caller cannot
+     * remove it and have Cloudinary accept a public upload instead.
+     */
+    type: "authenticated",
+  };
 
   /*
    * No upload-time transformation on purpose: the device already re-encodes to

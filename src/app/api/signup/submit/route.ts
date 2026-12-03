@@ -8,6 +8,7 @@ import { screenDeterministically, readCardIdentity } from "@/lib/kyc-determinist
 import { checkName, checkEmail, checkPhone, checkText } from "@/lib/signup-fields";
 import { verifyCaptcha, captchaMessage } from "@/lib/captcha";
 import { probeVideo, verifyLiveness, livenessMessage, livenessConfigured } from "@/lib/video-evidence";
+import { publicIdFromUrl, buildServerFetchUrl } from "@/lib/cloudinary-signed";
 import { checkIdentityAgainstCard } from "@/lib/kyc-identity-check";
 import { assessCardRisk, type CardRiskAssessment } from "@/lib/kyc-fraud-signals";
 import { dHashFromGrid, hashDistance, SAME_IMAGE_DISTANCE } from "@/lib/perceptual-hash";
@@ -55,10 +56,26 @@ interface EvidenceDigest {
 }
 
 async function hashEvidence(url: string, expected: "image" | "video", includeBase64 = false): Promise<EvidenceDigest> {
+  /*
+   * Evidence is uploaded as a private (`authenticated`) Cloudinary asset, so the
+   * stored URL carries no signature and a plain fetch of it returns 401. The
+   * bytes are still needed here — the local screen decodes them — so the request
+   * is signed for this one call.
+   *
+   * A failure to sign is reported as `evidence-unavailable`, which the caller
+   * already treats as a refusal rather than a pass.
+   */
+  const fetchUrl = (() => {
+    const ref = publicIdFromUrl(url);
+    if (!ref) return null;
+    return buildServerFetchUrl(ref) ?? null;
+  })();
+  if (!fetchUrl) throw new Error("evidence-unavailable");
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store", redirect: "error" });
+    const response = await fetch(fetchUrl, { signal: controller.signal, cache: "no-store", redirect: "error" });
     if (!response.ok || !response.body) throw new Error("evidence-unavailable");
     const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
     if (!contentType.startsWith(`${expected}/`)) throw new Error("evidence-type-invalid");

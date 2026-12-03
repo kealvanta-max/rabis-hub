@@ -46,7 +46,7 @@ export default function PrivacyPolicyPage() {
                     <li><span className="text-gray-300">Passport-style photo or clear selfie</span>, to confirm you are who you say you are</li>
                   </ul>
                   <p className="text-sm text-gray-400 mt-2">
-                    These images are stored through Cloudinary. Their media URLs may be accessible to anyone who obtains the URL, so treat them as sensitive. <strong className="text-gray-200">Your Ghana Card, selfie and identity video are never sent to an artificial-intelligence provider or any other third party for automated screening.</strong> They are checked only by software that runs on our own servers, and then by Rabi herself, who reviews every application by eye before approval is given. No automated system approves or rejects an application on its own. Cloudinary&apos;s processing may occur outside Ghana and is subject to Cloudinary&apos;s terms and retention practices.
+                    These images are stored privately through Cloudinary. <strong className="text-gray-200">They are not public files.</strong> Nobody can open them from a link alone: each view is authorised by our server and the resulting link expires within minutes, so a link that is copied, forwarded or found in browser history stops working. Only Rabi, our administrator, can open your documents, and only while reviewing your application. <strong className="text-gray-200">Your Ghana Card, selfie and identity video are never sent to an artificial-intelligence provider or any other third party for automated screening.</strong> They are checked only by software that runs on our own servers, and then by Rabi herself, who reviews every application by eye before approval is given. No automated system approves or rejects an application on its own. Cloudinary&apos;s processing may occur outside Ghana and is subject to Cloudinary&apos;s terms and retention practices.
                   </p>
                 </div>
 
@@ -87,7 +87,7 @@ export default function PrivacyPolicyPage() {
                 Your account information (name, email, phone, plan, status, GPS) is stored securely in Google Firebase, which is a cloud platform run by Google. Firebase uses industry-standard encryption and security practices to protect your data.
               </p>
               <p className="mt-3">
-                Your uploaded photos (Ghana Card, passport photo) are stored through Cloudinary, a secure cloud-based media management service. Both Firebase and Cloudinary have data centres outside Ghana, which means your data may be processed internationally. By using our platform, you agree to this.
+                Your uploaded photos (Ghana Card, passport photo) and identity video are stored privately through Cloudinary, a secure cloud-based media management service. They are held as private assets, which means they cannot be read without a temporary authorised link issued by our server, and those links expire within minutes. Both Firebase and Cloudinary have data centres outside Ghana, which means your data may be processed internationally. By using our platform, you agree to this.
               </p>
             </section>
 
