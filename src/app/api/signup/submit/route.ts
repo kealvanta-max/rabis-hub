@@ -5,6 +5,9 @@ import { UPLOAD_FOLDER } from "@/lib/file-kind";
 import { authenticateRequest } from "@/lib/server-auth";
 import { adminFirestore } from "@/lib/server-firestore";
 import { screenDeterministically, readCardIdentity } from "@/lib/kyc-deterministic";
+import { checkName, checkEmail, checkPhone, checkText } from "@/lib/signup-fields";
+import { verifyCaptcha, captchaMessage } from "@/lib/captcha";
+import { probeVideo, verifyLiveness, livenessMessage, livenessConfigured } from "@/lib/video-evidence";
 import { checkIdentityAgainstCard } from "@/lib/kyc-identity-check";
 import { assessCardRisk, type CardRiskAssessment } from "@/lib/kyc-fraud-signals";
 import { dHashFromGrid, hashDistance, SAME_IMAGE_DISTANCE } from "@/lib/perceptual-hash";
@@ -42,7 +45,14 @@ function evidenceUrl(value: unknown, required = false): string | null {
   }
 }
 
-interface EvidenceDigest { sha256: string; mime: string; bytes: number; base64?: string }
+
+/** A digest, plus the bytes themselves when the caller needs to parse them. */
+interface EvidenceDigest {
+  sha256: string;
+  mime: string;
+  bytes: number;
+  base64?: string;
+}
 
 async function hashEvidence(url: string, expected: "image" | "video", includeBase64 = false): Promise<EvidenceDigest> {
   const controller = new AbortController();
@@ -124,11 +134,57 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid signup payload" }, { status: 400 });
   }
 
-  const name = boundedText(body.name, 80);
-  const email = boundedText(body.email, 254);
-  const phone = boundedText(body.phone, 24);
-  const plan = boundedText(body.plan, 40);
-  const location = boundedText(body.location, 120) ?? "";
+  /*
+   * Field validation happens here, on the server, and nowhere else counts.
+   *
+   * `boundedText` only capped length, so a caller posting straight to this
+   * endpoint could put control characters, markup or punctuation soup into the
+   * fields Rabi reads. Firestore is not injectable in the SQL sense — a name is
+   * a string whatever it contains — but a queue of unreadable names is its own
+   * kind of denial of service, and a newline in a header-bound field is how
+   * header injection starts. These checks are strict and never echo input back.
+   */
+  const nameCheck = checkName(body.name, "Full name", 80);
+  if (!nameCheck.ok) {
+    return NextResponse.json({ error: nameCheck.message, code: "invalid-field", field: "name" }, { status: 400 });
+  }
+  const emailCheck = checkEmail(body.email);
+  if (!emailCheck.ok) {
+    return NextResponse.json({ error: emailCheck.message, code: "invalid-field", field: "email" }, { status: 400 });
+  }
+  const phoneCheck = checkPhone(body.phone);
+  if (!phoneCheck.ok) {
+    return NextResponse.json({ error: phoneCheck.message, code: "invalid-field", field: "phone" }, { status: 400 });
+  }
+  const planCheck = checkText(body.plan, "Plan", 40, true);
+  if (!planCheck.ok) {
+    return NextResponse.json({ error: planCheck.message, code: "invalid-field", field: "plan" }, { status: 400 });
+  }
+  const locationCheck = checkText(body.location, "Location", 120);
+  if (!locationCheck.ok) {
+    return NextResponse.json({ error: locationCheck.message, code: "invalid-field", field: "location" }, { status: 400 });
+  }
+
+  const name = nameCheck.value as string;
+  const email = emailCheck.value as string;
+  const phone = phoneCheck.value as string;
+  const plan = planCheck.value as string;
+  const location = locationCheck.value ?? "";
+
+  /*
+   * The CAPTCHA is checked here, not in React.
+   *
+   * The old challenge was two numbers compared in the browser, so a script that
+   * posted straight to this endpoint never met it. This one is signed by the
+   * server, single use, and answered before anything is written.
+   */
+  const captcha = verifyCaptcha(body.captchaToken, body.captchaAnswer);
+  if (!captcha.ok) {
+    return NextResponse.json(
+      { error: captchaMessage(captcha.reason), code: "captcha-failed", reason: captcha.reason },
+      { status: captcha.reason === "unavailable" ? 503 : 400 }
+    );
+  }
   /*
    * The card number is no longer typed by the member.
    *
@@ -266,8 +322,116 @@ export async function POST(request: Request) {
       digests.front = frontDigest;
       digests.back = backDigest;
       digests.selfie = selfieDigest;
-      if (video) digests.video = await hashEvidence(video, "video");
+      // Video bytes are kept: the container has to be parsed below.
+      if (video) digests.video = await hashEvidence(video, "video", true);
       evidenceHashes = Object.fromEntries(Object.entries(digests).map(([key, digest]) => [key, digest.sha256]));
+
+      /*
+       * The identity clip is actually examined now.
+       *
+       * It used to be stored on the strength of its content-type header alone,
+       * so a text file renamed `.webm` counted as biometric evidence and nothing
+       * looked at it until Rabi did.
+       *
+       * Two checks, each honest about what it proves:
+       *
+       *   1. The container is parsed here. A text file, a still image or a
+       *      truncated download is refused. We read the real duration and
+       *      confirm a video track exists.
+       *   2. The browser's liveness observations are required, and are signed
+       *      against this clip's SHA-256, so a proof cannot be reused with
+       *      different bytes.
+       *
+       * We cannot decode frames in this runtime - there is no ffmpeg and no
+       * native module available - so this is not certified liveness and the code
+       * does not claim it is. It guarantees the stored file is a real video of a
+       * plausible length, and it raises the cost of a fake clip.
+       */
+      if (video && digests.video) {
+        const clipBytes = Buffer.from(digests.video.base64 ?? "", "base64");
+        const probe = probeVideo(new Uint8Array(clipBytes));
+
+        if (!probe) {
+          return NextResponse.json(
+            {
+              error:
+                "That recording is not a video file we can read. Please record the short check again.",
+              code: "video-unreadable",
+            },
+            { status: 422, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+        if (!probe.ok) {
+          return NextResponse.json(
+            {
+              error:
+                "That recording does not contain a video. Please record the short check again with the camera.",
+              code: "video-unreadable",
+              reason: probe.reason,
+            },
+            { status: 422, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+        /*
+         * A clip shorter than 1.2s cannot contain the smile-then-blink sequence
+         * the scan asks for. A clip longer than 60s is not a liveness check, it
+         * is a recording of something else, and it costs storage.
+         */
+        if (probe.durationMs !== null && probe.durationMs < 1_200) {
+          return NextResponse.json(
+            {
+              error:
+                "That recording is too short to be the face check. Please record the full check again.",
+              code: "video-too-short",
+              durationMs: probe.durationMs,
+            },
+            { status: 422, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+        if (probe.durationMs !== null && probe.durationMs > 60_000) {
+          return NextResponse.json(
+            { error: "That recording is too long. Please record the short check again.", code: "video-too-long" },
+            { status: 422, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+
+        const liveness = verifyLiveness(body.livenessProof, digests.video.sha256);
+        if (!liveness.ok) {
+          /*
+           * `unavailable` means no secret is configured, which is our problem,
+           * not the member's. It is still a refusal: accepting a clip we could
+           * not check would be worse than making someone retry.
+           */
+          console.warn("[signup] liveness proof rejected", {
+            uid: actor.uid,
+            reason: liveness.reason,
+            container: probe.container,
+            durationMs: probe.durationMs,
+          });
+          return NextResponse.json(
+            {
+              error: livenessMessage(liveness.reason),
+              code: "liveness-unverified",
+              reason: liveness.reason,
+              retryable: true,
+            },
+            { status: 422, headers: { "Cache-Control": "no-store" } }
+          );
+        }
+
+        // Recorded with the application so Rabi sees what the machine saw.
+        screeningChecks.liveness = {
+          container: probe.container,
+          durationMs: probe.durationMs,
+          width: probe.width,
+          height: probe.height,
+          faceFrames: liveness.claim.faceFrames,
+          smiled: liveness.claim.smiled,
+          blinked: liveness.claim.blinked,
+          verified: "server-signed-client-observation",
+          at: new Date().toISOString(),
+        };
+      }
 
       /*
        * The perceptual hash, computed from the bytes already in memory.
