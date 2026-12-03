@@ -301,7 +301,7 @@ function DashboardContent() {
                       ? "Your account is verified. Welcome to the community!"
                       : userData.status === "rejected"
                       ? "Your application was not approved. Please contact support."
-                      : "Your application is under review. We'll notify you soon."}
+                      : "Your application is under review. Rabi reviews every application personally, and we aim to finish within 24 hours. You will be notified here as soon as it is done."}
                   </span>
                 </div>
               </div>

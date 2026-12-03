@@ -53,7 +53,7 @@ export default function GuidePage() {
       icon: "❓",
       title: "Frequently Asked Questions",
       faqs: [
-        { q: "How long does approval take?", a: "Usually within 24-48 hours after submission." },
+        { q: "How long does approval take?", a: "We aim to review every application within 24 hours of submission. You will be told as soon as yours has been looked at." },
         { q: "What if I miss a payment?", a: "Contact the admin immediately via WhatsApp." },
         { q: "Can I join multiple plans?", a: "Yes! Go to your dashboard and click 'Join Another Plan.'" },
         { q: "Is my data secure?", a: "Yes. All data is encrypted and stored securely." }

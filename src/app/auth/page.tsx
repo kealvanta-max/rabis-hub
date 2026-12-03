@@ -673,8 +673,9 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
             <p className="text-[11px] leading-relaxed text-gray-400">
               Nothing to type here. We read your card number from the back of the card and check it
-              against your name and date of birth. Photos may be screened by AI providers; that can be
-              wrong, so Rabi reviews every application herself.{" "}
+              against your name and date of birth. That check runs on our own servers and your photos
+              are never sent to an AI provider. Rabi then reviews every application herself, usually
+              within 24 hours.{" "}
               <a href="/privacy" className="text-primary underline">Privacy Policy</a>
             </p>
           </div>

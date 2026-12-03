@@ -118,8 +118,20 @@ export async function POST(request: Request) {
     tag: "admin-new-member",
   });
 
-  // Only a handled alert is stamped, so a failure keeps showing up in the sweep.
-  const recorded = result.ok
+  /*
+   * Only a *delivered* alert is stamped.
+   *
+   * This used to stamp on `result.ok`, and log mode returns ok:true because it
+   * wrote the message to the console. That meant every alert raised before mail
+   * went live was marked handled while Rabi never saw it, and the admin sweep
+   * treated those applications as already announced. The queue looked clean and
+   * she was told nothing — the precise failure this route exists to prevent.
+   *
+   * In log mode the alert is deliberately left unstamped, so it stays visible to
+   * the sweep and is sent for real once mail is live.
+   */
+  const delivered = result.ok && result.mode === "live";
+  const recorded = delivered
     ? await stampMember(uid, {
         adminAlertAt: new Date(),
         adminAlertProvider: result.provider,
@@ -130,13 +142,25 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      ok: result.ok,
+      ok: delivered,
       mode: result.mode,
       provider: result.provider,
       recorded,
       recipients: recipients.length,
-      ...(result.error ? { error: result.error } : {}),
+      /*
+       * Stated explicitly rather than inferred by the caller: an alert that was
+       * only logged is not an announcement, and the dashboard must keep showing
+       * that application as waiting to be announced.
+       */
+      ...(delivered
+        ? {}
+        : {
+            error:
+              result.mode === "log"
+                ? "Mail is in log mode, so no email was sent. Set MAIL_MODE=live to deliver alerts."
+                : result.error || "The alert was not delivered.",
+          }),
     },
-    { status: result.ok ? 200 : 502 }
+    { status: delivered ? 200 : 502 }
   );
 }

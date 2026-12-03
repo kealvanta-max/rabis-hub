@@ -67,7 +67,14 @@ describe("signup collects identity without asking for the card number", () => {
     // in a stack of grey boxes. The wording changed when three statement cards
     // were merged into one; the promise is what the test guards.
     expect(page).toMatch(/Nothing to type here\./);
-    expect(page).toMatch(/Rabi reviews every application herself/);
+    expect(page).toMatch(/Rabi then reviews every application herself/);
+    /*
+     * The pledge now also states who does *not* see the photos. That is the
+     * manual-review pivot, and it is a promise to the member, not an
+     * implementation note, so it belongs in this test.
+     */
+    expect(page).toMatch(/never sent to an AI provider/);
+    expect(page).toMatch(/within 24 hours/);
   });
 
   it("does not gate the document step on a typed number", () => {

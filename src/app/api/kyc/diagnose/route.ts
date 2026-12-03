@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRequest } from "@/lib/server-auth";
-import { kycVisionConfigured, screenSelfie, visionProviderNames } from "@/lib/kyc-vision";
 import { deterministicEngineStatus, judgeSelfiePhoto, centralFaceBox } from "@/lib/kyc-deterministic";
 
 export const runtime = "nodejs";
@@ -9,63 +8,31 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * "Will the AI actually look at a photo right now?"
+ * "Is the local screening layer actually working right now?"
  *
- * Every past KYC outage read the same from the outside: the admin panel said
- * "manual review", and the real reason lived in a Vercel log nobody had access
- * to at that moment. This route answers the question directly, from production,
- * without touching a member's documents.
+ * This used to prove the AI provider could look at a photo. That provider is
+ * gone: since the manual-review pivot no identity document leaves this server,
+ * so there is no remote call left to diagnose.
  *
- * It sends a synthetic image through the real screening path (tiny PNG, no
- * personal data), and reports:
+ * What it still proves is the half that matters now — the deterministic checks
+ * that decide whether an application is even worth Rabi's time:
  *
- *   - which providers are configured (names only, never a key);
- *   - whether the model responded at all;
- *   - whether the answer was parseable;
- *   - the exact refusal class when it was not (bad key, quota, retired model).
+ *   - the OCR engine is present;
+ *   - a blank grey square is refused for having no person in it.
  *
- * Admin only. It never echoes a secret and never stores an image.
+ * That second one is the guard against a bot uploading empty frames. If it ever
+ * stops firing, Rabi's queue fills with junk, and the operator needs to see that
+ * here rather than discover it in the queue.
+ *
+ * Admin only. Never echoes a secret and never stores an image.
  */
-const PROBE_PNG = Buffer.from(
-  // 8x8 solid grey PNG: a valid image with no face and no card in it.
-  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC",
-  "base64"
-);
-
 export async function GET(request: Request) {
   const actor = await authenticateRequest(request);
   if (!actor) return NextResponse.json({ ok: false, error: "Sign in required" }, { status: 401 });
   if (!actor.admin) return NextResponse.json({ ok: false, error: "Admin access required" }, { status: 403 });
 
-  const configured = kycVisionConfigured();
-  const providers = visionProviderNames();
-
-  if (!configured) {
-    return NextResponse.json(
-      {
-        ok: false,
-        configured: false,
-        providers,
-        summary:
-          "No vision AI key is set. Every application will be saved for manual review, and photos of animals or fake cards will only be caught by you.",
-        howToFix: [
-          "Get a free key from https://aistudio.google.com/apikey (Gemini) or https://console.groq.com/keys (Groq).",
-          "Add it in Vercel as GEMINI_API_KEY or GROQ_API_KEY, server side only, never with a NEXT_PUBLIC_ prefix.",
-          "Redeploy, then open this page again.",
-        ],
-      },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-
-  /*
-   * Prove the deterministic layer too, not just the AI one.
-   *
-   * A grey square must be refused for having no skin in it. If that check does
-   * not fire, the "AI keys are set but a dog photo still passes" situation is
-   * back, and the operator needs to see it here rather than in Rabi's queue.
-   */
   const engine = await deterministicEngineStatus();
+
   const greyGrid = {
     width: 32,
     height: 32,
@@ -73,42 +40,31 @@ export async function GET(request: Request) {
   };
   const greySelfie = judgeSelfiePhoto(greyGrid, centralFaceBox());
 
-  const result = await screenSelfie({ mime: "image/png", base64: PROBE_PNG.toString("base64") });
-
   /*
-   * A grey square must not come back as "human face". If it does, the provider
-   * is answering without looking, and its verdicts must not be trusted: that is
-   * reported as a failure even though the HTTP call succeeded.
+   * A blank square must be refused. If it is accepted, nothing is standing
+   * between a script and Rabi's queue: that is reported as a failure even though
+   * every dependency is present.
    */
-  const answered = Boolean(result.provider);
-  const sawHuman = result.signals?.subject === "human_face";
+  const refusedBlank = greySelfie.status === "fail";
 
-  const summary = !answered
-    ? `The AI provider was configured but did not answer. Reason: ${result.reasons.join(", ")}.`
-    : sawHuman
-      ? "The provider answered, but claimed a plain grey square contains a human face. Do not trust its verdicts until this is resolved."
-      : `Working. ${result.provider} answered and correctly found no human face in a test image.`;
+  const summary = !engine.ocr
+    ? "The OCR engine is not available, so Ghana Card numbers cannot be read automatically. Every card will need Rabi to read it by eye."
+    : refusedBlank
+      ? "Working. No third-party AI is used; a blank image is correctly refused by the local screen."
+      : "A blank grey image was accepted by the local screen. Something is wrong with the face check: junk could reach Rabi's queue.";
 
   return NextResponse.json(
     {
-      ok: answered && !sawHuman,
-      configured: true,
-      providers,
+      ok: engine.ocr && refusedBlank,
+      aiUsed: false,
+      summary,
       deterministic: {
         ocrEngine: engine.ocr ? "ready" : "unavailable",
-        rejectedBlankSquare: greySelfie.status === "fail",
+        rejectedBlankSquare: refusedBlank,
         reasons: greySelfie.reasons,
       },
-      provider: result.provider ?? null,
-      model: result.model ?? null,
-      state: result.state,
-      reasons: result.reasons,
-      signals: result.signals ?? null,
-      attempts: result.attempts ?? [],
-      durationMs: result.durationMs ?? null,
-      summary,
       checkedAt: new Date().toISOString(),
     },
-    { status: answered && !sawHuman ? 200 : 502, headers: { "Cache-Control": "no-store" } }
+    { status: engine.ocr && refusedBlank ? 200 : 502, headers: { "Cache-Control": "no-store" } }
   );
 }

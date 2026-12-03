@@ -106,3 +106,28 @@ describe("rules probe", () => {
     expect(probe).toContain('verdict: "permitted", status: 404');
   });
 });
+
+describe("a logged alert is not a delivered alert", () => {
+  /*
+   * The bug this guards: `sendMail` returns ok:true in log mode because it
+   * printed the message to the server console. The route stamped `adminAlertAt`
+   * on that, the admin sweep then skipped the application as "already
+   * announced", and Rabi was never told. The queue looked clean while every new
+   * member silently waited.
+   */
+  it("only stamps the member when the mail actually went out", () => {
+    expect(newMember).toContain('result.ok && result.mode === "live"');
+    expect(newMember).toContain("const delivered =");
+    expect(newMember).toContain("const recorded = delivered");
+  });
+
+  it("reports log mode as a failure to the caller, with the reason", () => {
+    expect(newMember).toContain("ok: delivered,");
+    expect(newMember).toContain("MAIL_MODE=live");
+  });
+
+  it("keeps an undelivered alert visible to the admin sweep", () => {
+    // The sweep selects on a missing stamp, so stamping is what hides an alert.
+    expect(adminPage).toContain('member.status === "pending" && !member.adminAlertAt');
+  });
+});
