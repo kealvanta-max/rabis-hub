@@ -229,15 +229,15 @@ describe("server-side identity checks", () => {
     expect(signup).toContain("manual_review_required");
   });
 
-  it("saves the identity clip without pretending to verify it server-side", () => {
+  it("records under a server-issued challenge and lets the server inspect the frames", () => {
     /*
-     * `/api/kyc/verify` required an authenticated account and the clip is filmed
-     * before the account exists, so it answered 401 to every real signup. The
-     * face scan now uploads and says what actually happens next.
+     * The browser no longer produces liveness claims at all. It asks for the
+     * recording instructions (the only /api/kyc call it makes), records under
+     * them, and the server decodes the frames itself before the clip is stored.
      */
     expect(faceScan).not.toContain("serverKycCheck");
-    /* Nothing in the client may call a route that needs an account it lacks. */
-    expect(faceScan).not.toContain("fetch(\"/api/kyc");
+    expect(faceScan).not.toContain("liveness-seal");
+    expect(faceScan).toContain('fetch("/api/kyc/challenge"');
     expect(faceScan.toLowerCase()).toContain("rabi to review");
   });
 

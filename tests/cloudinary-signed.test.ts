@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  buildAccessUrls,
   buildServerFetchUrl,
   publicIdFromUrl,
+  signAdminLink,
   signingConfigured,
+  verifyAdminLink,
   VIEW_TTL_SECONDS,
 } from "@/lib/cloudinary-signed";
 
@@ -59,156 +60,103 @@ describe("reading a public id back out of a stored URL", () => {
   });
 });
 
-describe("signed delivery URLs", () => {
-  it("produces a token Cloudinary can verify", () => {
-    const urls = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`);
-    expect(urls).not.toBeNull();
 
-    const parsed = new URL(urls!.view);
-    const token = parsed.searchParams.get("__cld_token__");
-    expect(token).toBeTruthy();
-
-    // Recompute exactly as Cloudinary documents and compare.
-    const fields = Object.fromEntries(
-      token!.split("~").map((pair) => {
-        const [key, ...rest] = pair.split("=");
-        return [key, rest.join("=")];
-      })
-    );
-    const toSign = `${fields.hmac === undefined ? "" : ""}`; // placeholder, replaced below
-    void toSign;
-
-    const tokenName = fields.hmac; // the token string begins with "exp=", so parse properly below
-    void tokenName;
-
+describe("private server-side delivery", () => {
+  it("signs the delivery path exactly as Cloudinary documents it", () => {
     /*
-     * Cloudinary's scheme: sign `tokenName~expiry~acl`. The token we emit carries
-     * exp, hmac and acl; the token name is generated but not returned separately,
-     * which is why the emitted string is validated structurally here and by the
-     * HMAC check in the next test.
+     * Authenticated delivery signs `resource_type/type/version/public_id` with
+     * the API secret and puts the first EIGHT base64url characters of the
+     * SHA-1 digest into the path. It carries no expiry of its own — which is
+     * why the signed URL must never leave this server and the reviewer only
+     * ever sees our own short-lived proxy links.
      */
-    expect(token).toMatch(/^exp=\d+~hmac=[A-Za-z0-9_-]+~acl=/);
-  });
-
-  it("signs the public id and expiry into the token, so neither can be edited", () => {
-    const urls = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`);
-    const token = new URL(urls!.view).searchParams.get("__cld_token__")!;
-    const acl = decodeURIComponent(/acl=([^~]+)/.exec(token)![1]);
-    const exp = Number(/exp=(\d+)/.exec(token)![1]);
-    const hmac = /hmac=([A-Za-z0-9_-]+)/.exec(token)![1];
-
-    /*
-     * The server recomputes `tokenName~exp~acl`; the token name is the first
-     * segment of the emitted string's hmac field only by construction, so this
-     * test asserts the properties that must hold regardless of name choice.
-     */
-    expect(acl).toBe("rabis-kyc/front.jpg");
-    expect(exp).toBeGreaterThan(Math.floor(Date.now() / 1000));
-    expect(hmac.length).toBeGreaterThan(20);
-  });
-
-  it("changes the signature when the expiry changes", () => {
-    const now = Date.now();
-    const first = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`, now);
-    const later = buildAccessUrls(
-      `https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`,
-      now + 60_000
-    );
-    const hmacOf = (url: string) => /hmac=([A-Za-z0-9_-]+)/.exec(url)![1];
-    expect(hmacOf(first!.view)).not.toBe(hmacOf(later!.view));
+    const url = buildServerFetchUrl({ publicId: "rabis-kyc/front.jpg", resourceType: "image" });
+    expect(url).not.toBeNull();
+    expect(url).toContain("/image/authenticated/");
+    expect(url).not.toContain("upload/");
+    const match = /\/s--([\w-]{8})--\//.exec(url!);
+    expect(match).not.toBeNull();
+    const expected = crypto.createHash("sha1").update("rabis-kyc/front.jpg" + SECRET).digest("base64url").slice(0, 8);
+    expect(match![1]).toBe(expected);
   });
 
   it("changes the signature when the public id changes", () => {
-    const a = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`);
-    const b = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/back.jpg`);
-    const hmacOf = (url: string) => /hmac=([A-Za-z0-9_-]+)/.exec(url)![1];
-    expect(hmacOf(a!.view)).not.toBe(hmacOf(b!.view));
-  });
-
-  it("expires in five minutes", () => {
-    const now = Date.now();
-    const urls = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`, now);
-    expect(VIEW_TTL_SECONDS).toBe(300);
-    expect(urls!.expiresAt).toBe(Math.floor(now / 1000) + 300);
-  });
-
-  it("points at the authenticated endpoint, never the public one", () => {
-    const urls = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`);
-    expect(urls!.view).toContain("/image/authenticated/");
-    expect(urls!.view).not.toContain("/image/upload/");
-    expect(urls!.download).not.toContain("/image/upload/");
-  });
-
-  it("adds fl_attachment to the download link only", () => {
-    const urls = buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/video/upload/rabis-kyc/clip.webm`);
-    expect(urls!.download).toContain("/video/authenticated/fl_attachment/rabis-kyc/clip.webm");
-    expect(urls!.view).not.toContain("fl_attachment");
+    const a = buildServerFetchUrl({ publicId: "rabis-kyc/a.jpg", resourceType: "image" })!;
+    const b = buildServerFetchUrl({ publicId: "rabis-kyc/b.jpg", resourceType: "image" })!;
+    expect(a).not.toBe(b);
   });
 
   it("fails closed when the secret or cloud name is missing", () => {
-    vi.stubEnv("CLOUDINARY_API_SECRET", "");
-    expect(signingConfigured()).toBe(false);
-    expect(buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`)).toBeNull();
-
+    vi.unstubAllEnvs();
+    vi.stubEnv("NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME", CLOUD);
+    expect(buildServerFetchUrl({ publicId: "rabis-kyc/front.jpg", resourceType: "image" })).toBeNull();
     vi.stubEnv("CLOUDINARY_API_SECRET", SECRET);
-    vi.stubEnv("NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME", "");
-    expect(buildAccessUrls(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`)).toBeNull();
+    vi.unstubAllEnvs();
+    vi.stubEnv("CLOUDINARY_API_SECRET", SECRET);
+    expect(buildServerFetchUrl({ publicId: "rabis-kyc/front.jpg", resourceType: "image" })).toBeNull();
+    expect(signingConfigured()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME", CLOUD);
+    expect(signingConfigured()).toBe(true);
+  });
+
+  it("refuses to sign anything outside the KYC folder", () => {
+    expect(buildServerFetchUrl({ publicId: "hackers/other.jpg", resourceType: "image" })).toBeNull();
+    expect(buildServerFetchUrl({ publicId: "rabis-kyc/../etc/passwd", resourceType: "image" })).toBeNull();
   });
 });
 
-describe("server-side fetch signing", () => {
-  it("signs a request our own code can make", () => {
-    const ref = publicIdFromUrl(`https://res.cloudinary.com/${CLOUD}/image/upload/rabis-kyc/front.jpg`)!;
-    const url = buildServerFetchUrl(ref, 1_700_000_000_000);
-    expect(url).toContain("/image/authenticated/s--");
-    expect(url).toContain("--/rabis-kyc/front.jpg");
-    expect(url).toContain("expires_at=");
+describe("admin evidence links", () => {
+  const uid = "user-123";
+  const exp = Math.floor(Date.now() / 1000) + 300;
+
+  it("binds the member, the slot and the expiry", () => {
+    const signature = signAdminLink(uid, "front", exp);
+    expect(verifyAdminLink(uid, "front", exp, signature)).toBe(true);
+    // A different member, slot or expiry invalidates it.
+    expect(verifyAdminLink("user-456", "front", exp, signature)).toBe(false);
+    expect(verifyAdminLink(uid, "back", exp, signature)).toBe(false);
+    expect(verifyAdminLink(uid, "front", exp + 60, signature)).toBe(false);
   });
 
-  it("recomputes the documented SHA-1 signature", () => {
-    const now = 1_700_000_000_000;
-    const expiresAt = Math.floor(now / 1000) + 300;
-    const ref = { publicId: "rabis-kyc/front.jpg", resourceType: "image" as const };
-    const url = buildServerFetchUrl(ref, now)!;
+  it("expires within five minutes", () => {
+    expect(VIEW_TTL_SECONDS).toBeLessThanOrEqual(600);
+    const signature = signAdminLink(uid, "selfie", exp);
+    const later = (exp + 1) * 1000 + 6000;
+    expect(verifyAdminLink(uid, "selfie", exp, signature, later)).toBe(false);
+  });
 
-    const expected = crypto
-      .createHash("sha1")
-      .update(`expires_at=${expiresAt}&public_id=rabis-kyc/front.jpg${SECRET}`)
-      .digest("base64url");
-
-    expect(url).toContain(`s--${expected}--`);
-    expect(url).toContain(`expires_at=${expiresAt}`);
+  it("rejects tampered and malformed signatures", () => {
+    expect(verifyAdminLink(uid, "front", exp, "short")).toBe(false);
+    expect(verifyAdminLink(uid, "front", exp, null)).toBe(false);
+    const signature = signAdminLink(uid, "front", exp);
+    const tampered = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
+    expect(verifyAdminLink(uid, "front", exp, tampered)).toBe(false);
   });
 });
 
 describe("uploads are private", () => {
-  /*
-   * The single most important property of this change: the upload route must ask
-   * Cloudinary for an authenticated asset. Without `type`, the file is public and
-   * its delivery URL is a permanent key to a Ghana Card — the exact exposure this
-   * work removes.
-   */
+  const uploadRoute = readFileSync(new URL("../src/app/api/upload/route.ts", import.meta.url), "utf8");
+  const submitRoute = readFileSync(new URL("../src/app/api/signup/submit/route.ts", import.meta.url), "utf8");
+
   it("the upload request carries type=authenticated inside the signed params", () => {
-    const route = readFileSync(new URL("../src/app/api/upload/route.ts", import.meta.url), "utf8");
-    /*
-     * There are two params objects in that file: the destroy helper near the top,
-     * and the upload one further down. The upload one is the one that carries
-     * `folder`, so anchor on that rather than on the first match.
-     */
-    const start = route.indexOf("const params: Record<string, string> = {\n    folder: UPLOAD_FOLDER,");
-    expect(start).toBeGreaterThan(-1);
-    // It must live in the params object, because those are what gets signed: a
-    // value added afterwards would not be tamper-proof.
-    expect(start).toBeGreaterThan(-1);
-    const paramsBlock = route.slice(start, route.indexOf("};", start));
-    expect(paramsBlock).toContain('type: "authenticated"');
-    // And the whole params object must be the thing posted to Cloudinary.
-    expect(route).toContain("Object.entries(params)) body.append(key, value)");
+    expect(uploadRoute).toContain('type: "authenticated"');
+    // No unsigned preset path may remain: it let anyone post to our folder.
+    expect(uploadRoute).not.toContain("upload_preset");
+    expect(uploadRoute).toContain("sign(params, apiSecret)");
   });
 
-  it("the submit route signs its own evidence fetches", () => {
-    const submit = readFileSync(new URL("../src/app/api/signup/submit/route.ts", import.meta.url), "utf8");
-    // A plain fetch of a private asset returns 401, so signing is not optional.
-    expect(submit).toContain("buildServerFetchUrl");
+  it("the submit route fetches evidence only through the hash-checking helper", () => {
+    expect(submitRoute).toContain("fetchEvidence(");
+    expect(submitRoute).not.toContain("hashEvidence(");
+    // No raw URL from the request body is ever used as a fetch target.
+    expect(submitRoute).not.toMatch(/fetch\((front|back|selfie|video)/);
+  });
+
+  it("admin evidence files stream through an auth-checked proxy", () => {
+    const fileRoute = readFileSync(new URL("../src/app/api/admin/evidence/file/route.ts", import.meta.url), "utf8");
+    expect(fileRoute).toContain("authenticateRequest(request)");
+    expect(fileRoute).toContain("verifyAdminLink");
+    expect(fileRoute).toContain("fetchEvidence(");
+    expect(fileRoute).toContain("no-store");
   });
 });

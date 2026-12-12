@@ -599,3 +599,49 @@ The honest summary: **tiers 1 and 3 close the doors that are actually open**,
 which are saved images and repeat submissions. Tier 2 makes the remaining cases
 visible to a human. None of it makes a determined attacker impossible, and
 presenting it as if it did would repeat the mistake that produced the dog.
+
+---
+
+## Implementation: intake hardening (December 2026)
+
+The plan above was implemented with these concrete mechanisms. Where this
+section and the prose above disagree, this section is current.
+
+1. **One-time staged evidence.** `/api/upload` screens every file *before*
+   storage (byte sniffer, 4 MB cap, slot-vs-kind binding, deterministic
+   geometry/colour checks, face detector, and a CenterNet object cross-check
+   that refuses animal/object subjects on selfies), then stores it as a private
+   `authenticated` asset under a random name and writes a `kycStaging` row:
+   owner (account or capture device), slot, SHA-256, one-hour expiry. A
+   `evidenceLocks/{sha256}` row makes every file single use. Submission claims
+   the four rows inside its transaction and re-verifies the live bytes against
+   the stored hashes; expired, swapped, reused or foreign files are refused.
+2. **The recording is decoded, not described.** The clip is unpacked with the
+   bundled FFmpeg WebAssembly build; six frames meet the same face detector and
+   object classifier as the selfie, motion is measured between frames, and the
+   result (`RecordingCheck`, with a plain-language summary) travels on the
+   application. Recordings are made under a random, single-use server challenge
+   (`/api/kyc/challenge`) bound to the staged selfie's hash. The old
+   client-claim "liveness proof" and its sealing route are gone.
+3. **The WhatsApp deferral bypass is closed.** `documentsDeferred` is refused
+   server-side; every application carries all four verified uploads.
+4. **Durable budgets without Redis.** `kycTraffic/{subject}` counts uploads,
+   challenges and submits per hour in Firestore (reserved before any expensive
+   work), `kycBudget/{date}` caps daily uploads, and the CAPTCHA nonce is
+   consumed exactly once at submission. The CAPTCHA token is bound to the
+   capture device. Rate limiting keeps the documented device-first policy.
+5. **Evidence never leaves through a URL.** Admin review uses short-lived,
+   slot-bound links into an auth-checked streaming proxy
+   (`/api/admin/evidence/file`), which re-verifies the stored SHA-256 before
+   serving bytes. Delivery URLs are only ever fetched server-side.
+6. **Alerts are transactional.** An `alerts` document is created in the same
+   transaction as the application and delivered (email to `ADMIN_EMAILS`)
+   immediately after; undelivered alerts are visible in the queue and retried
+   by the missed-alert sweep.
+
+Residual risks, deliberately accepted at this stage: a determined attacker who
+compromises a live capture device can still present someone else's genuine
+card and face (there is no government-issuer check at this tier — Rabi's own
+review is the final control); anonymous staging is bound to a device id, not a
+session; CenterNet and the face detector are advisory signals, never
+authenticity proofs.

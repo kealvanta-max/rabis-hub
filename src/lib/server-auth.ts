@@ -16,6 +16,7 @@ export interface ServerUser extends EmailActor {
 interface LookupResponse {
   users?: {
     localId: string;
+    disabled?: boolean;
     email?: string;
     emailVerified?: boolean;
     customAttributes?: string;
@@ -38,7 +39,7 @@ export function bearerToken(request: Request): string | null {
 
 export async function authenticateRequest(request: Request): Promise<ServerUser | null> {
   const token = bearerToken(request);
-  if (!token) return null;
+  if (!token || token.length > 8192) return null;
 
   const key = firebaseKey();
   if (!key) {
@@ -54,6 +55,7 @@ export async function authenticateRequest(request: Request): Promise<ServerUser 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idToken: token }),
         cache: "no-store",
+        signal: AbortSignal.timeout(7000),
       }
     );
 
@@ -61,7 +63,7 @@ export async function authenticateRequest(request: Request): Promise<ServerUser 
 
     const data = (await response.json()) as LookupResponse;
     const account = data.users?.[0];
-    if (!account?.localId) return null;
+    if (!account?.localId || account.disabled || !/^[a-zA-Z0-9_-]{4,128}$/.test(account.localId)) return null;
 
     let claimAdmin = false;
     if (account.customAttributes) {
@@ -73,7 +75,7 @@ export async function authenticateRequest(request: Request): Promise<ServerUser 
     }
 
     const email = account.email ?? null;
-    const emailVerified = Boolean(account.emailVerified);
+    const emailVerified = account.emailVerified === true;
 
     return {
       uid: account.localId,

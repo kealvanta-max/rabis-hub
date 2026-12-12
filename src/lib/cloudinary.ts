@@ -32,7 +32,8 @@ export interface UploadResult {
   provider?: string | null;
 }
 
-export type UploadPurpose = "selfie" | "document" | "video";
+/** The four evidence slots. The server refuses anything else. */
+export type UploadPurpose = "ghana-card-front" | "ghana-card-back" | "selfie" | "face-scan";
 
 export interface UploadedEvidence {
   secure_url: string;
@@ -150,10 +151,11 @@ async function currentToken(): Promise<string | null> {
   }
 }
 
-async function post(file: File, token: string | null, purpose: UploadPurpose): Promise<Response> {
+async function post(file: File, token: string | null, purpose: UploadPurpose, challengeId?: string): Promise<Response> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("purpose", purpose);
+  if (challengeId) formData.append("challengeId", challengeId);
 
   const headers: Record<string, string> = { "x-rabis-device": getDeviceId() };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -177,7 +179,8 @@ async function post(file: File, token: string | null, purpose: UploadPurpose): P
  */
 export async function uploadToCloudinary(
   file: File,
-  purpose: UploadPurpose = "document"
+  purpose: UploadPurpose,
+  challengeId?: string
 ): Promise<UploadedEvidence> {
   const token = await currentToken();
   const isImage = file.type.startsWith("image/");
@@ -200,7 +203,7 @@ export async function uploadToCloudinary(
 
     let response: Response;
     try {
-      response = await post(payload, token, purpose);
+      response = await post(payload, token, purpose, challengeId);
     } catch (networkError) {
       /*
        * A dropped request is the common case on mobile data, and the browser gives

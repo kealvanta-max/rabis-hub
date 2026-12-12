@@ -18,11 +18,11 @@ describe("upload route", () => {
   it("never demands a token, because signup uploads precede the account", () => {
     expect(route).toContain("authenticateRequest(request)");
     expect(route).not.toMatch(/if \(!actor\)\s*\{?\s*return NextResponse\.json\(\{ error: "Sign in required" \}/);
-    expect(route).toContain("upload:v2:ip:");
+    expect(route).toContain("upload:v3:ip:");
   });
 
   it("budgets enough attempts that retrying a broken key cannot lock a member out", () => {
-    const anon = route.match(/upload:v2:ip:\$\{clientIp\(request\)\}`,\s*(\d+)/);
+    const anon = route.match(/upload:v3:ip:\$\{clientIp\(request\)\}`,\s*(\d+)/);
     expect(anon).not.toBeNull();
     expect(Number(anon?.[1])).toBeGreaterThanOrEqual(100);
   });
@@ -30,7 +30,7 @@ describe("upload route", () => {
   it("clears the wall in seconds, not in an hour", () => {
     // Every window is a minute. An hourly quota is what locked the owner out for
     // the rest of the evening while she was testing her own signup.
-    const windows = route.match(/rateLimit\(`upload:v2:[^`]+`,\s*\d+,\s*(\d+)\)/g) ?? [];
+    const windows = route.match(/rateLimit\(`upload:v3:[^`]+`,\s*\d+,\s*(\d+)\)/g) ?? [];
     expect(windows.length).toBe(3);
     for (const call of windows) {
       expect(call).toMatch(/,\s*60\)$/);
@@ -38,7 +38,7 @@ describe("upload route", () => {
   });
 
   it("counts the phone, not only the carrier NAT address it shares", () => {
-    const device = route.match(/upload:v2:dev:\$\{device\}`,\s*(\d+),\s*(\d+)/);
+    const device = route.match(/upload:v3:dev:\$\{device\}`,\s*(\d+),\s*(\d+)/);
     expect(device).not.toBeNull();
     // A whole signup is four uploads, so sixty an hour is retries and nothing else.
     expect(Number(device?.[1])).toBeGreaterThanOrEqual(40);
@@ -60,7 +60,9 @@ describe("upload route", () => {
   });
 
   it("signs only the parameters it sends, and sends no upload transformation", () => {
-    expect(route).toContain("createHash");
+    // The SHA-1 helper lives in cloudinary-signed; the route signs every
+    // parameter it sends with the API secret and nothing else.
+    expect(route).toContain("sign(params, apiSecret)");
     expect(route).toContain("signature");
     expect(route).not.toContain('params.transformation');
   });
@@ -123,10 +125,12 @@ describe("signup cannot be blocked by storage", () => {
   const page = read("src/app/auth/page.tsx");
   const modal = read("src/components/admin/user-detail-modal.tsx");
 
-  it("offers the WhatsApp handover when an upload fails", () => {
+  it("offers the WhatsApp handover when an upload fails, without letting it replace the documents", () => {
     expect(page).toContain("onFailure");
     expect(page).toContain("sendDocsOnWhatsApp");
-    expect(page).toContain("documentsDeferred");
+    // WhatsApp is help, not a bypass: every application carries its uploads.
+    expect(page).not.toContain("documentsDeferred");
+    expect(page).toContain("canStep3 = Boolean(documentsReady)");
   });
 
   it("tells the owner which members owe documents", () => {
@@ -197,7 +201,7 @@ describe("upload-time screening covers every image slot", () => {
      * provider call it used to make.
      */
     expect(route).toMatch(/if \(kind === "image"\) \{/);
-    expect(route).toContain("judgeUploadedImage(buffered, purpose)");
+    expect(route).toContain('judgeUploadedImage(buffered, slot === "selfie" ? "selfie" : "document")');
   });
 
   it("screens BEFORE anything reaches Cloudinary", () => {
@@ -215,7 +219,7 @@ describe("upload-time screening covers every image slot", () => {
      * string in the file is inside `destroyCloudinaryAsset`, which is a different
      * concern and sits near the top by design.
      */
-    const screenAt = route.indexOf("judgeUploadedImage(buffered, purpose)");
+    const screenAt = route.indexOf('judgeUploadedImage(buffered, slot === "selfie"');
     const uploadAt = route.indexOf("kind === \"video\" ? \"video\" : \"image\"}/upload");
 
     expect(screenAt).toBeGreaterThan(-1);

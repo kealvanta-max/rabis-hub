@@ -132,15 +132,31 @@ export default function UserDetailModal({
   const [checking, setChecking] = useState(false);
 
   const memberId = user?.id;
+  /* Evidence endpoints need the admin's own bearer token; a cookie alone is
+   * never accepted by the API routes. */
+  const adminToken = useCallback(async () => {
+    try {
+      const { getAuth } = await import("firebase/auth");
+      const current = getAuth().currentUser;
+      return current ? await current.getIdToken() : null;
+    } catch {
+      return null;
+    }
+  }, []);
   const loadSigned = useCallback(async () => {
     if (!memberId) return;
     setSigning(true);
     setSignError(null);
     try {
+      const token = await adminToken();
       const response = await fetch("/api/admin/evidence", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
+          uid: memberId,
           ghanaCardFront: user?.ghanaCardFront,
           ghanaCardBack: user?.ghanaCardBack,
           passportPhoto: user?.passportPhoto,
@@ -162,7 +178,7 @@ export default function UserDetailModal({
     } finally {
       setSigning(false);
     }
-  }, [memberId, user?.ghanaCardFront, user?.ghanaCardBack, user?.passportPhoto, user?.faceScanVideo]);
+  }, [adminToken, memberId, user?.ghanaCardFront, user?.ghanaCardBack, user?.passportPhoto, user?.faceScanVideo]);
 
   useEffect(() => {
     void loadSigned();
@@ -170,14 +186,22 @@ export default function UserDetailModal({
 
   const verifySigning = useCallback(async () => {
     const candidate = user?.ghanaCardFront || user?.passportPhoto || "";
-    if (!candidate) return;
+    if (!candidate || !memberId) return;
     setChecking(true);
     setCheck(null);
     try {
+      const token = await adminToken();
       const response = await fetch("/api/admin/evidence/verify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: candidate }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          uid: memberId,
+          slot: user?.ghanaCardFront ? "front" : "selfie",
+          url: candidate,
+        }),
       });
       const data = (await response.json().catch(() => ({}))) as { ok?: boolean; summary?: string; error?: string };
       setCheck({ ok: Boolean(data.ok), summary: data.summary || data.error || "No answer from Cloudinary." });
@@ -186,7 +210,7 @@ export default function UserDetailModal({
     } finally {
       setChecking(false);
     }
-  }, [user?.ghanaCardFront, user?.passportPhoto]);
+  }, [adminToken, memberId, user?.ghanaCardFront, user?.passportPhoto]);
 
   if (!user) return null;
 
@@ -400,6 +424,18 @@ export default function UserDetailModal({
             </div>
           </div>
         )}
+
+        {typeof (user as unknown as Record<string, unknown>).kycScreeningChecks === "object" &&
+          (() => {
+            const checks = (user as { kycScreeningChecks?: { recording?: { summary?: string } } }).kycScreeningChecks;
+            const summary = checks?.recording?.summary;
+            return summary ? (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                <p className="text-xs font-semibold text-gray-300">What the server saw in the recording</p>
+                <p className="mt-1 text-xs leading-relaxed text-gray-400">{summary}</p>
+              </div>
+            ) : null;
+          })()}
 
         {/* Liveness clip — native controls, download as its own control */}
         <div>

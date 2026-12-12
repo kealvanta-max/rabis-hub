@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { FieldValue, type Transaction } from "firebase-admin/firestore";
 import { rateLimit, type RateLimitResult } from "@/lib/rate-limit";
 import { authenticateRequest } from "@/lib/server-auth";
 import {
@@ -19,6 +20,22 @@ import {
 } from "@/lib/kyc-deterministic";
 import { detectFaces } from "@/lib/kyc-face-server";
 import { decodeRgba } from "@/lib/kyc-deterministic";
+import { classifySubject } from "@/lib/human-object";
+import { probeVideo } from "@/lib/video-evidence";
+import {
+  analyzeRecording,
+  MAX_RECORDING_MS,
+  MIN_RECORDING_MS,
+} from "@/lib/video-analysis";
+import { fileDigest, removeStagedFile, sign } from "@/lib/cloudinary-signed";
+import {
+  intakeDb,
+  reserveAttempt,
+  STAGE_TTL,
+  subjectFor,
+} from "@/lib/kyc-intake";
+import { kindOf, type Slot, type RecordingCheck } from "@/lib/evidence";
+import { readBytes, errorResponse } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,70 +46,24 @@ export const dynamic = "force-dynamic";
  *   decode (jpeg-js)         ~90ms
  *   face detector, cold       1.4s     (wasm init + two models + landmarks)
  *   face detector, warm      ~0.3s
- *   AI vision provider       up to KYC_VISION_TIMEOUT_MS, default 20s
- *   Cloudinary upload        unknown, on mobile data
+ *   object cross-check        ~0.5s    (selfie slot only)
+ *   video frame analysis      3-30s    (recording slot only, FFmpeg wasm)
+ *   Cloudinary upload         unknown, on mobile data
  *
  * Without this export the function is capped at the plan's default (10s on
- * Hobby). The provider timeout alone is 20s, so the function could be killed at
- * 10s while the provider was still thinking, and the member saw a failed upload
- * that had in fact been screened. Naming a budget larger than every internal
- * timeout is what makes those timeouts meaningful.
+ * Hobby). Naming a budget larger than every internal timeout is what makes
+ * those timeouts meaningful.
  */
 export const maxDuration = 60;
 
-/**
- * Cloudinary signature: every parameter that is sent to Cloudinary (except
- * `file`, `api_key` and `resource_type`) is sorted, joined as `k=v&…` and
- * SHA-1 hashed with the API secret.
- */
-function sign(params: Record<string, string>, secret: string) {
-  const toSign = Object.keys(params)
-    .sort()
-    .map((key) => `${key}=${params[key]}`)
-    .join("&");
-
-  return crypto.createHash("sha1").update(`${toSign}${secret}`).digest("hex");
-}
+/** The four evidence slots, with the client strings the form sends. */
+const PURPOSES = ["ghana-card-front", "ghana-card-back", "selfie", "face-scan"] as const;
+type Purpose = (typeof PURPOSES)[number];
 
 function clientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for") || "";
   const first = forwarded.split(",")[0]?.trim();
   return first || request.headers.get("x-real-ip") || "unknown";
-}
-
-/**
- * Remove a rejected file from Cloudinary.
- *
- * A refused selfie must not linger in storage: it is either not a person or it
- * is somebody else's face, and neither belongs in a KYC bucket. Deletion is
- * best effort, because the response to the member must not depend on it, and a
- * failed delete leaves an orphan the admin panel can still see.
- */
-async function destroyCloudinaryAsset(url: string, kind: FileKind) {
-  const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME;
-  const apiKey = process.env.CLOUDINARY_API_KEY;
-  const apiSecret = process.env.CLOUDINARY_API_SECRET;
-  if (!cloudName || !apiKey || !apiSecret) return;
-
-  const match = url.match(/\/upload\/(?:v\d+\/)?(.+)$/);
-  if (!match) return;
-  const publicId = match[1].replace(/\.[a-z0-9]+$/i, "");
-
-  try {
-    const timestamp = String(Math.floor(Date.now() / 1000));
-    const params: Record<string, string> = { public_id: publicId, timestamp };
-    const body = new FormData();
-    for (const [key, value] of Object.entries(params)) body.append(key, value);
-    body.append("api_key", apiKey);
-    body.append("signature", sign(params, apiSecret));
-    await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/${kind === "video" ? "video" : "image"}/destroy`, {
-      method: "POST",
-      body,
-      cache: "no-store",
-    });
-  } catch {
-    console.warn("[upload] could not delete a rejected file from storage");
-  }
 }
 
 /**
@@ -103,44 +74,21 @@ async function destroyCloudinaryAsset(url: string, kind: FileKind) {
  * this a flat, landscape card with printing on it" using the header geometry and
  * the same render.
  *
- * A positive detection of something wrong is final. An inability to judge — no
- * Cloudinary, a render that will not decode — is not, and falls through to the
- * AI provider exactly as before, so a real member is never blocked by this.
- *
- * `bytes` is the uncompressed upload when the caller still has it; the render is
- * fetched from the delivery URL because that is the file we actually stored.
+ * A positive detection of something wrong is final. An inability to judge is
+ * not, and falls through to Rabi's queue with the reason recorded.
  */
 async function judgeUploadedImage(
   bytes: Buffer,
-  purpose: string
+  purpose: "selfie" | "document"
 ): Promise<{ state: "rejected" | "ok"; reasons: string[]; note?: string; face?: number | null }> {
   /*
-   * Decoded here from the bytes we already hold.
-   *
-   * This used to ask Cloudinary to render a 32x32 PNG and decode that. It
-   * looked cheaper and it was a silent hole: any failure of that one request
-   * (transformations disabled on the account, a timeout, a 401) made the grid
+   * Decoded here from the bytes we already hold. Asking Cloudinary to render a
+   * 32x32 PNG was a silent hole: any failure of that one request made the grid
    * null, and a null grid returned "ok" — so an unreadable check quietly became
    * an accepted photo. Decoding in-process removes the failure mode entirely.
    */
   const grid = await decodeToGrid(new Uint8Array(bytes));
   if (!grid) {
-    /*
-     * Undecodable bytes are a refusal, not a pass.
-     *
-     * This returned `{ state: "ok" }`, on the reasoning that a decode failure
-     * should never refuse a real member. The effect was the opposite of the
-     * intent: anything the decoder could not read — a corrupt JPEG, a truncated
-     * file, a format the decoder does not support — skipped screening entirely
-     * and was written to storage. A script only had to send bytes that fail to
-     * decode and it never met the face check at all.
-     *
-     * The bytes have already passed the magic-number check to reach here, so a
-     * decode failure now means the file is damaged or is not the image it
-     * claimed to be. Refusing it is safe for real members too: their phones
-     * produce decodable files, and a member whose photo cannot be read would
-     * otherwise be approved on an image nobody could look at.
-     */
     return {
       state: "rejected",
       reasons: ["undecodable-image"],
@@ -151,21 +99,6 @@ async function judgeUploadedImage(
   const box = centralFaceBox();
 
   if (purpose === "selfie") {
-    /*
-     * The colour screen runs first because it is free and it catches the
-     * simplest spoofs instantly. Then the face model answers the question the
-     * colour screen cannot, on the original bytes: is there a human face here?
-     *
-     * A model failure is reported as "unavailable" and falls back to the colour
-     * screen, so a missing model never refuses a real member and never quietly
-     * accepts either.
-     */
-    /*
-     * The model runs on every selfie, even one the colour screen already
-     * dislikes. Skipping it there was a bug that refused a genuine member: her
-     * deep skin tone measured 9.5% inside the box, under the 10% colour floor,
-     * and the detector that scores her 0.84 never got to look.
-     */
     const colour = judgeSelfiePhoto(grid, box);
     const raster = await decodeRgba(new Uint8Array(bytes));
     const detection = raster
@@ -174,7 +107,7 @@ async function judgeUploadedImage(
     const verdict = judgeSelfieWithDetection(colour, detection);
 
     if (detection.status === "detected") {
-      console.info("[upload] selfie accepted", { score: detection.score });
+      console.info("[upload] selfie face detected", { score: Number(detection.score.toFixed(3)) });
     } else if (detection.status === "unavailable") {
       console.warn("[upload] face model unavailable, falling back to colour screen", {
         detail: detection.detail,
@@ -184,12 +117,6 @@ async function judgeUploadedImage(
     if (verdict.status === "fail") {
       return { state: "rejected", reasons: verdict.reasons.map((reason) => `selfie:${reason}`) };
     }
-    /*
-     * "Inconclusive" is not a refusal and must not read like one to Rabi. It is
-     * a sentence she can act on: the photo got past the colour screen but no
-     * face was proven, so it is her eyes that decide. Without this note the
-     * reason vanished and the face simply appeared in her queue unexplained.
-     */
     if (verdict.status === "inconclusive") {
       return {
         state: "ok",
@@ -221,6 +148,9 @@ function deterministicMessage(reasons: string[]): string {
   if (joined.includes("no-human-skin") || joined.includes("face-region")) {
     return "That photo does not show a person's face. Take the selfie live, with the camera, facing the lens in good light. Photos of a document, a screen, a wall or an object cannot be used.";
   }
+  if (joined.includes("animal") || joined.includes("not-a-person")) {
+    return "That photo shows an animal or an object, not a person. Take a fresh selfie of yourself with the camera.";
+  }
   if (joined.includes("card-not-landscape") || joined.includes("card-not-card-shaped")) {
     return "That does not look like a photograph of a card. Lay your Ghana Card flat, fill the frame with it, and photograph it the wide way round.";
   }
@@ -234,104 +164,39 @@ export async function POST(request: Request) {
   /*
    * Signup uploads happen BEFORE the account exists: a new member photographs
    * their Ghana Card on step three and only gets a Firebase user when they press
-   * finish. Requiring a token here made every KYC photo fail on the real signup
-   * flow, so anonymous uploads are allowed and paid for with a much tighter
-   * rate limit per address, byte sniffing, and a hard size cap.
+   * finish. Anonymous uploads are therefore allowed, but every one of them is
+   * bound to a device-scoped subject in `kycStaging`, is single-use, expires in
+   * an hour, and is paid for with the tight budget in `kyc-intake`. The final
+   * submission — which requires a verified account — claims the files and can
+   * only claim files its owner (or its own anonymous device) staged.
    */
   const actor = await authenticateRequest(request);
 
-  /*
-   * The budget is a burst guard, not a daily allowance.
-   *
-   * Three wrong answers in a row cost the owner two evenings:
-   *
-   * 1. Counted the IP address, so one tower's strangers shared a bucket.
-   * 2. Counted the device over an hour, so a member testing her own signup a
-   *    dozen times was locked out for the rest of the hour with the true error
-   *    hidden behind a rate limit message.
-   * 3. The client now retries a dropped upload up to three times, and every one
-   *    of those attempts spent a slot. Fifteen taps became forty-five uploads.
-   *
-   * A minute-long window fixes all three. A person cannot tap through forty
-   * uploads in a minute, retries drain in seconds instead of an hour, and the
-   * counters start empty because the keys are new.
-   *
-   * The limits only ever exist to stop a script from spending the Cloudinary
-   * quota. They are set far above anything a human can reach.
-   */
-  const device = (request.headers.get("x-rabis-device") || "").trim().slice(0, 64);
-
   const budgets: RateLimitResult[] = [];
   if (actor) {
-    // A member in the dashboard: same person, same short window.
-    budgets.push(await rateLimit(`upload:v2:uid:${actor.uid}`, 60, 60));
+    budgets.push(await rateLimit(`upload:v3:uid:${actor.uid}`, 60, 60));
   } else {
-    // 60 a minute on the phone. A whole signup is four; every rescued upload is
-    // three. Nobody taps twenty times in a minute on purpose.
-    if (device) budgets.push(await rateLimit(`upload:v2:dev:${device}`, 60, 60));
-    // Backstop for a script minting fresh device ids from one tower.
-    budgets.push(await rateLimit(`upload:v2:ip:${clientIp(request)}`, 600, 60));
+    const device = (request.headers.get("x-rabis-device") || "").trim().slice(0, 64);
+    if (device) budgets.push(await rateLimit(`upload:v3:dev:${device}`, 60, 60));
+    budgets.push(await rateLimit(`upload:v3:ip:${clientIp(request)}`, 600, 60));
   }
 
   /*
-   * A per-instance counter is not a limit.
-   *
-   * On Vercel every cold start gets a fresh memory map, so `degraded: true` means
-   * the number protecting Cloudinary and Firebase can be reset by simply waiting
-   * for a new instance. That is the free-tier drain in slow motion.
-   *
-   * Signed-in members are exempt: their budget is per-uid, abuse costs them their
-   * own account, and refusing them would take down the dashboard for a real
-   * outage at Upstash. Anonymous KYC uploads — the ones a script can trigger
-   * without any account at all — are refused instead, with a clear reason.
+   * A degraded shared limiter does NOT stop a member uploading. The in-process
+   * counter is still a real per-instance cap and enough to stop one script
+   * draining Cloudinary. Logged so the condition is visible instead of silent.
    */
-  const degraded = budgets.some((entry) => entry.degraded);
-
-  /*
-   * A degraded shared limiter does NOT stop a member uploading. That guard was
-   * here and it was wrong, in the exact way `rate-limit.ts` already documents:
-   *
-   *   "This used to fail closed... That turns a missing optional dependency into
-   *    a total outage, and the routes it guards are the ones a member cannot
-   *    work around - signup submission, evidence upload..."
-   *
-   * The library was fixed to degrade rather than deny. This route then put the
-   * denial back, scoped to anonymous callers, which is every signup upload,
-   * because a member photographs her Ghana Card before her account exists.
-   *
-   * Reproduced against a production build: with Upstash configured but
-   * unreachable, a valid selfie, an empty file, a 5 MB file and a plain text
-   * file all returned the same 503 `limiter-unavailable`. A member cannot tell
-   * that from "the site is down", and `isPermanent(503)` in `cloudinary.ts`
-   * makes the client give up on the first try instead of retrying. One Upstash
-   * blip was a total, silent KYC outage for every new applicant.
-   *
-   * The protection this was meant to provide still holds: every request is
-   * still counted by the in-process limiter, which is a real per-instance cap
-   * (60 a minute per device, 600 per address) and enough to stop one script
-   * draining Cloudinary. What is lost is the *global* budget, which is a
-   * cost-control property, not a security one. Losing it for the length of an
-   * Upstash outage is the right trade against refusing every real applicant.
-   *
-   * It is logged so the condition is visible instead of silent.
-   */
-  if (degraded && budgets.length > 0) {
-    console.warn(
-      "[upload] shared rate limiter is degraded; using the per-instance counter. Uploads continue."
-    );
+  if (budgets.some((entry) => entry.degraded) && budgets.length > 0) {
+    console.warn("[upload] shared rate limiter is degraded; using the per-instance counter. Uploads continue.");
   }
 
   const exhausted = budgets.find((entry) => !entry.success);
-
   if (exhausted) {
     const retryAfter = Math.max(1, Math.ceil((exhausted.resetAt - Date.now()) / 1000));
-
     return NextResponse.json(
       {
-        message:
-          "That was a lot of tries at once. Wait a few seconds and tap again.",
-        error:
-          "That was a lot of tries at once. Wait a few seconds and tap again, or send your documents to Rabi on WhatsApp.",
+        message: "That was a lot of tries at once. Wait a few seconds and tap again.",
+        error: "That was a lot of tries at once. Wait a few seconds and tap again, or send your documents to Rabi on WhatsApp.",
         code: "rate-limited",
         retryAfter,
       },
@@ -343,51 +208,61 @@ export async function POST(request: Request) {
   const apiKey = process.env.CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
 
-  if (!cloudName) {
-    console.error("[upload] NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME is missing.");
+  /*
+   * Signed uploads only. The unsigned preset fallback is gone: it let any
+   * client post arbitrary bytes to the account with our folder name, and it
+   * cost the same quota as real evidence.
+   */
+  if (!cloudName || !apiKey || !apiSecret) {
+    console.error("[upload] Cloudinary signing is not configured (cloud name, API key or secret missing).");
     return NextResponse.json(
-      { error: "Uploads are not configured yet. Please contact support.", code: "no-cloud-name" },
+      { error: "Uploads are not configured yet. Please contact support.", code: "no-credentials", retryable: true },
       { status: 503 }
     );
   }
 
   /*
-   * Signed mode needs the API key + secret and is the default. If an operator has
-   * not added the secret yet, we still refuse to let the *browser* post to
-   * Cloudinary: the upload is proxied here using the configured preset.
+   * Bound the raw body BEFORE multipart parsing. `request.formData()` allocates
+   * whatever arrives; a script streaming gigabytes would spend function memory
+   * long before the 4 MB file check ran.
    */
-  const signed = Boolean(apiKey && apiSecret);
-  const preset = process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
-
-  if (!signed && !preset) {
-    console.error("[upload] Cloudinary signing is not configured (API key/secret or preset missing).");
-    return NextResponse.json(
-      { error: "Uploads are not configured yet. Please contact support.", code: "no-credentials" },
-      { status: 503 }
-    );
+  let raw: Buffer;
+  try {
+    raw = await readBytes(request, MAX_UPLOAD_BYTES + 196_608);
+  } catch (error) {
+    return errorResponse(error);
+  }
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.startsWith("multipart/form-data")) {
+    return NextResponse.json({ error: "Invalid upload" }, { status: 400 });
   }
 
   let file: FormDataEntryValue | null = null;
-  let purpose = "document";
+  let purpose: Purpose | null = null;
+  let challengeId = "";
   try {
-    const formData = await request.formData();
-    file = formData.get("file");
-    const requested = formData.get("purpose");
-    if (typeof requested === "string" && ["selfie", "document", "video"].includes(requested)) {
-      purpose = requested;
+    const form = await new Request("https://local.invalid/upload", {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: new Uint8Array(raw),
+    }).formData();
+    file = form.get("file");
+    const requested = form.get("purpose");
+    if (typeof requested === "string" && (PURPOSES as readonly string[]).includes(requested)) {
+      purpose = requested as Purpose;
     }
+    const challenge = form.get("challengeId");
+    if (typeof challenge === "string") challengeId = challenge.slice(0, 128);
   } catch {
     return NextResponse.json({ error: "Invalid upload" }, { status: 400 });
   }
 
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: "No file received" }, { status: 400 });
+  if (!(file instanceof File) || !purpose) {
+    return NextResponse.json({ error: "No file received, or the file's purpose is missing." }, { status: 400 });
   }
-
   if (file.size === 0) {
     return NextResponse.json({ error: "That file is empty. Pick the photo again." }, { status: 400 });
   }
-
   if (file.size > MAX_UPLOAD_BYTES) {
     return NextResponse.json(
       { error: `That file is ${(file.size / 1024 / 1024).toFixed(1)} MB. The limit is 4 MB.` },
@@ -397,24 +272,13 @@ export async function POST(request: Request) {
 
   /*
    * Decide what the file is from its bytes, not from the label the phone put on
-   * it. Android frequently sends an empty type, and HEIC photos are often
-   * labelled `image/jpg`; both used to be refused as "not a photo".
+   * it, and then require the bytes to agree with the slot the form claims. A
+   * script can no longer post a dog photo as a card, or a still as a recording.
    */
   const buffered = Buffer.from(await file.arrayBuffer());
   const head = new Uint8Array(buffered.subarray(0, 64));
-  /*
-   * The bytes decide, and they decide alone.
-   *
-   * This used to be `sniffFileKind(head) ?? kindFromMime(file.type)`, which read
-   * naturally and was a bypass. `sniffFileKind` returns null for "not an image
-   * or video", and `??` then fell through to the client's own `file.type` — so
-   * bytes that had just failed the magic-number check were accepted on the
-   * sender's word. A script posting text with `type: image/jpeg` reached storage.
-   *
-   * `null` from the sniffer is a verdict, not a missing value. It is never
-   * overridden by something the caller claims about itself.
-   */
   const kind: FileKind | null = sniffFileKind(head);
+  const slot: Slot = purpose === "ghana-card-front" ? "front" : purpose === "ghana-card-back" ? "back" : purpose === "selfie" ? "selfie" : "video";
 
   if (!kind) {
     return NextResponse.json(
@@ -422,56 +286,73 @@ export async function POST(request: Request) {
       { status: 415 }
     );
   }
+  if (kind !== kindOf(slot)) {
+    return NextResponse.json(
+      { error: slot === "video" ? "The face check needs a short video recording." : "This needs to be a photo." },
+      { status: 415 }
+    );
+  }
+
+  const device = (request.headers.get("x-rabis-device") || "").trim().slice(0, 64);
+  const applicant = subjectFor(actor, request, device);
+  const sha256 = fileDigest(buffered);
+  let recording: RecordingCheck | undefined;
+  const notes: string[] = [];
+
+  /*
+   * Reserve BEFORE any expensive work. This is the durable budget: uploads per
+   * hour, the daily cap, one-use file hashes and the single-use recording
+   * challenge. A rejected attempt costs a slot, not an unbounded stream of log
+   * documents or OCR runs.
+   */
+  const db = await intakeDb();
+  let consumedChallenge: { prompt?: string; selfieHash?: string } | null = null;
+  try {
+    consumedChallenge = await reserveAttempt(db, applicant, {
+      type: "uploads",
+      slot,
+      hash: sha256,
+      ...(slot === "video" ? { challengeId } : {}),
+    });
+  } catch (error) {
+    return errorResponse(error);
+  }
 
   /*
    * SCREEN FIRST. UPLOAD SECOND.
    *
-   * This order is the whole point of the route, and it used to be backwards: the
-   * file went to Cloudinary, and only afterwards was it screened, with a delete
-   * fired if the screen refused it.
-   *
-   * That is a free-tier drain. Cloudinary bills the upload when it happens, not
-   * when the file survives. A script posting fake Ghana cards — or a wall, or the
-   * same file a thousand times — spent real storage and transformation quota on
-   * every attempt, and the cleanup call only tidied the bucket afterwards.
-   *
-   * Now a refused image never leaves this function. Only files that survive
-   * screening, under the shared rate limits above, are ever sent to Cloudinary.
+   * A refused file never leaves this function. Only files that survive
+   * screening are ever sent to Cloudinary, so fake evidence cannot drain the
+   * storage or transformation quota.
    */
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const params: Record<string, string> = {
-    folder: UPLOAD_FOLDER,
-    timestamp,
-    /*
-     * Identity documents are uploaded as authenticated assets, never public ones.
-     *
-     * A public Cloudinary delivery URL is a bearer token: anyone who obtains it
-     * can read a stranger's Ghana Card, and the URL never expires. `type:
-     * authenticated` makes the asset unreadable without a signature, so a leaked
-     * link, a forwarded message or a browser history entry is worthless on its
-     * own.
-     *
-     * The value is part of the signed parameter set below, so a caller cannot
-     * remove it and have Cloudinary accept a public upload instead.
-     */
-    type: "authenticated",
-  };
-
-  /*
-   * No upload-time transformation on purpose: the device already re-encodes to
-   * 1600px JPEG, and older Cloudinary accounts reject transformations when strict
-   * mode is on.
-   */
-
   let screened: { state: "manual_review_required"; reasons: string[] } | null = null;
 
   if (kind === "image") {
-    /*
-     * Every image is screened here, whichever slot it claims. `purpose` is a
-     * client-declared string, so a script can post a dog photo as
-     * `purpose: "document"`; the bytes decide which check applies, not the label.
-     */
-    const deterministic = await judgeUploadedImage(buffered, purpose);
+    const deterministic = await judgeUploadedImage(buffered, slot === "selfie" ? "selfie" : "document");
+
+    /* Independent second opinion for selfies: CenterNet says person vs dog. */
+    if (slot === "selfie") {
+      const objects = await classifySubject(buffered);
+      if (objects.ok && objects.animalDominant) {
+        console.info("[upload] selfie refused: animal dominant", {
+          subject: applicant.anonymous ? "device" : "member",
+          top: objects.animalClass,
+        });
+        return NextResponse.json(
+          {
+            error: "That photo shows an animal or an object, not a person. Take a fresh selfie of yourself with the camera.",
+            code: "kyc-screening-rejected",
+            screening: "rejected",
+            reasons: [`selfie:animal-subject:${objects.animalClass ?? "unknown"}`],
+          },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (objects.ok) {
+        notes.push(`object-crosscheck: person ${objects.personScore.toFixed(2)}, top class ${objects.topClass ?? "?"} ${objects.topScore.toFixed(2)}`);
+      }
+    }
+
     if (deterministic.state === "rejected") {
       console.info("[upload] refused before storage", { purpose, reasons: deterministic.reasons });
       return NextResponse.json(
@@ -484,71 +365,160 @@ export async function POST(request: Request) {
         { status: 422, headers: { "Cache-Control": "no-store" } }
       );
     }
-
-    /*
-     * Manual-review pivot: no identity document is sent to an AI provider any
-     * more. Screening here is deterministic and local (see `deterministicMessage`
-     * above); every application is decided by Rabi.
-     *
-     * The deterministic reasons are still recorded, because when the local
-     * screen could not confirm a face that is the most useful thing Rabi can be
-     * told before she opens the card.
-     */
-    const reasons = [...deterministic.reasons];
+    const reasons = [...deterministic.reasons, ...notes];
     if (deterministic.note) reasons.push(deterministic.note);
     screened = { state: "manual_review_required", reasons };
+  } else {
+    /*
+     * The recording is decoded and watched on the server before it is stored.
+     * The container must be a real video of plausible length, the frames must
+     * show a face moving through the requested actions, and the clip is tied to
+     * the exact recording challenge issued for this applicant's staged selfie.
+     */
+    const probe = probeVideo(new Uint8Array(buffered));
+    if (!probe || !probe.ok) {
+      return NextResponse.json(
+        {
+          error: "That recording is not a video we can read. Please record the face check again with the camera.",
+          code: "video-unreadable",
+          retryable: true,
+        },
+        { status: 422, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const duration = probe.durationMs ?? 0;
+    if (duration < MIN_RECORDING_MS || duration > MAX_RECORDING_MS) {
+      return NextResponse.json(
+        {
+          error: `The recording must be between ${Math.round(MIN_RECORDING_MS / 1000)} and ${Math.round(MAX_RECORDING_MS / 1000)} seconds. Please record the face check again.`,
+          code: duration < MIN_RECORDING_MS ? "video-too-short" : "video-too-long",
+          retryable: true,
+        },
+        { status: 422, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    /*
+     * The reservation returned the challenge it just consumed. Its prompt is
+     * what the recording must show; its selfie hash is the anchor that ties
+     * this clip to the selfie staged for this device. Both travel with the
+     * file into the application and are re-checked at submission.
+     */
+    const analysed = await analyzeRecording(new Uint8Array(buffered), {
+      container: probe.container === "mp4" ? "mp4" : "webm",
+      prompt: typeof consumedChallenge?.prompt === "string" ? consumedChallenge.prompt : "requested actions",
+      selfieHash: typeof consumedChallenge?.selfieHash === "string" ? consumedChallenge.selfieHash : "",
+    });
+    if (!analysed.ok || !analysed.check) {
+      return NextResponse.json(
+        {
+          error: analysed.message ?? "We could not check that recording. Please record the face check again.",
+          code: "video-screening-rejected",
+          retryable: true,
+        },
+        { status: 422, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    recording = { ...analysed.check, durationMs: duration };
+    if (recording.comparison === "different") {
+      return NextResponse.json(
+        {
+          error: "That recording does not show the same person as your selfie. Please record the face check yourself, live.",
+          code: "video-screening-rejected",
+          retryable: true,
+        },
+        { status: 422, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    notes.push(`video: ${recording.faceFrames}/${recording.sampled} frames with a face, ${recording.motion ? "motion" : "still"}`);
+    screened = { state: "manual_review_required", reasons: notes };
   }
 
+  /*
+   * Upload to private, authenticated storage under a random name. The name IS
+   * the staging id; the application can only be submitted with these exact
+   * URLs, and each one can be claimed once.
+   */
+  const token = crypto.randomBytes(16).toString("hex");
+  const params: Record<string, string> = {
+    folder: UPLOAD_FOLDER,
+    public_id: token,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+    type: "authenticated",
+  };
   const body = new FormData();
   body.append("file", file);
   for (const [key, value] of Object.entries(params)) body.append(key, value);
+  body.append("api_key", apiKey);
+  body.append("signature", sign(params, apiSecret));
 
-  if (signed) {
-    body.append("api_key", apiKey as string);
-    body.append("signature", sign(params, apiSecret as string));
-  } else {
-    body.append("upload_preset", preset as string);
-    console.warn("[upload] Signed uploads are off (no CLOUDINARY_API_SECRET); using the proxied preset path.");
-  }
-
+  let secureUrl = "";
   try {
     const response = await fetch(
       `https://api.cloudinary.com/v1_1/${cloudName}/${kind === "video" ? "video" : "image"}/upload`,
-      { method: "POST", body }
+      { method: "POST", body, cache: "no-store", signal: AbortSignal.timeout(30_000) }
     );
-
     const data = (await response.json().catch(() => ({}))) as {
       secure_url?: string;
       error?: { message?: string };
     };
-
     if (!response.ok || !data.secure_url) {
-      const reason = data.error?.message;
-      console.error(`[upload] Cloudinary rejected the ${kind} (${response.status}):`, reason);
+      console.error(`[upload] Cloudinary rejected the ${kind} (${response.status})`);
       return NextResponse.json(
-        { error: explainCloudinaryError(reason), code: "cloudinary-rejected" },
+        { error: explainCloudinaryError(data.error?.message), code: "cloudinary-rejected", retryable: true },
         { status: 502 }
       );
     }
-
-    if (screened) {
-      return NextResponse.json(
-        {
-          secure_url: data.secure_url,
-          screening: screened.state,
-          reasons: screened.reasons,
-        },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    /* Videos bypass image screening; the clip is checked by the liveness route. */
-    return NextResponse.json({ secure_url: data.secure_url });
-  } catch (error) {
-    console.error("[upload] Cloudinary request failed:", (error as Error).message);
+    secureUrl = data.secure_url;
+  } catch {
+    console.error("[upload] Cloudinary request failed");
     return NextResponse.json(
-      { error: "We could not reach Cloudinary. Check the server's connection and try again." },
+      { error: "We could not reach the file store. Check your connection and try again.", code: "cloudinary-unreachable", retryable: true },
       { status: 502 }
     );
   }
+
+  /*
+   * Stage the file: ownership, slot, hash and expiry, in one transaction with
+   * the one-use hash lock. A racing duplicate of the same bytes is refused and
+   * the second upload is destroyed.
+   */
+  const expiresAt = Date.now() + STAGE_TTL;
+  try {
+    await db.runTransaction(async (tx: Transaction) => {
+      const lock = await tx.get(db.doc(`evidenceLocks/${sha256}`));
+      if (lock.exists) throw new Error("evidence-reused");
+      tx.set(db.doc(`evidenceLocks/${sha256}`), {
+        uid: applicant.uid,
+        slot,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(db.doc(`kycStaging/${token}`), {
+        uid: applicant.uid,
+        slot,
+        url: secureUrl,
+        sha256,
+        expiresAt,
+        ...(recording ? { recording } : {}),
+        ...(notes.length ? { notes } : {}),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+  } catch {
+    await removeStagedFile(token, kind);
+    return NextResponse.json(
+      { error: "That file has already been used. Please take a new photo or record a new clip.", code: "evidence-reused", retryable: true },
+      { status: 422, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      secure_url: secureUrl,
+      screening: screened?.state ?? "manual_review_required",
+      reasons: screened?.reasons ?? [],
+      expiresAt,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

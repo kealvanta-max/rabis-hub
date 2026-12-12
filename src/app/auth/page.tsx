@@ -33,6 +33,7 @@ import type { DocVerdict } from "@/lib/kyc-verification";
  * ships with the page and there is no second chance to 404.
  */
 import FaceScan from "@/components/ui/face-scan";
+import { getDeviceId } from "@/lib/device-id";
 import Navigation from "@/components/layout/navigation";
 import Select from "@/components/ui/select";
 import { GHANA_REGIONS, SEX_OPTIONS, dateOfBirthProblem, normalizeDateOfBirth } from "@/lib/identity-fields";
@@ -289,7 +290,10 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
     setCaptchaQuestion("");
     setCaptchaToken("");
     try {
-      const response = await fetch("/api/captcha/challenge", { cache: "no-store" });
+      const response = await fetch("/api/captcha/challenge", {
+        cache: "no-store",
+        headers: { "x-rabis-device": getDeviceId() },
+      });
       const data = (await response.json()) as { ok?: boolean; token?: string; question?: string };
       if (!response.ok || !data.ok || !data.token || !data.question) {
         setMathError("The security question could not load. Please reload the page.");
@@ -358,7 +362,6 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
   // detection cannot certify identity or liveness.
   const selfieReady = Boolean(form.passportPhoto);
   const documentsReady = frontReady && backReady && selfieReady;
-  const documentsDeferred = uploadFailures > 0 && sendDocsOnWhatsApp;
   /*
    * The card number is no longer typed.
    *
@@ -367,8 +370,8 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    * Requiring `ghanaCardValid` here was what forced members to copy nine digits
    * by hand and get one wrong, which then looked like fraud.
    */
-  const canStep3 = Boolean(documentsReady || documentsDeferred);
-  const canStep4 = Boolean(form.faceScanVideo) || livenessMode === "manual_review";
+  const canStep3 = Boolean(documentsReady);
+  const canStep4 = Boolean(form.faceScanVideo);
   /*
    * The answer is not checked here any more: the server holds the hash and
    * verifies it. Locally we only require that something was typed, so the member
@@ -376,35 +379,14 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    */
   const mathPassed = mathAns.trim().length > 0;
 
-  const handleFaceScanComplete = useCallback(
-    (url: string, observations?: { faceFrames: number; smiled: boolean; blinked: boolean }) => {
-      setForm((prev) => ({ ...prev, faceScanVideo: url }));
-      if (observations) {
-        /*
-         * The signature has to come from the server: a secret in the browser is
-         * not a secret. The server signs the observations against this clip's
-         * URL, and submit later checks it. If this call fails the proof is simply
-         * absent, which makes submit refuse the clip and tell the member to
-         * record again — the safe direction.
-         */
-        void fetch("/api/kyc/liveness-seal", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ clip: url, ...observations }),
-        })
-          .then((response) => (response.ok ? response.json() : null))
-          .then((data: { ok?: boolean; proof?: string } | null) => {
-            if (data?.ok && data.proof) {
-              setForm((prev) => ({ ...prev, livenessProof: data.proof as string }));
-            }
-          })
-          .catch(() => {
-            /* No proof means submit refuses the clip; nothing is silently accepted. */
-          });
-      }
-    },
-    []
-  );
+  const handleFaceScanComplete = useCallback((url: string) => {
+    /*
+     * The server now decodes the recording's frames itself; the browser's own
+     * observations are no longer sent, believed or signed. The URL is all that
+     * is needed, and the analysis travels with the staged file.
+     */
+    setForm((prev) => ({ ...prev, faceScanVideo: url }));
+  }, []);
 
   const goToStep3 = useCallback(() => setStep(3), []);
 
@@ -449,6 +431,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${await cred.user.getIdToken()}`,
+          "x-rabis-device": getDeviceId(),
         },
         body: JSON.stringify({
           name: [form.firstName, form.lastName].filter(Boolean).join(" "),
@@ -486,9 +469,6 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
            */
           captchaToken,
           captchaAnswer: mathAns.trim(),
-          /* Observations the browser made during the check, signed server-side. */
-          livenessProof: form.livenessProof || "",
-          documentsDeferred,
           gpsLat: gpsData?.lat ?? 0,
           gpsLng: gpsData?.lng ?? 0,
           gpsAddress: gpsData?.address || (form.location ? `${form.location} (typed by the member)` : "Unknown, pending"),
@@ -797,7 +777,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
               <p className="mt-1 text-xs leading-relaxed text-amber-100/80">
                 We tried {uploadFailures === 1 ? "once" : `${uploadFailures} times`} and storage refused the file.
                 Nothing is wrong with your phone. You can still finish now and send the same photos to Rabi on
-                WhatsApp, she will attach them to your application herself.
+                WhatsApp as well and she will look at everything together.
               </p>
               <label className="mt-3 flex items-start gap-2.5 text-xs text-amber-100">
                 <input
@@ -807,7 +787,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                   className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/30 bg-black/40 accent-amber-400"
                 />
                 <span className="min-w-0">
-                  I will send my Ghana Card and selfie to Rabi on WhatsApp so she can verify me.
+                  I want to send copies of my documents to Rabi on WhatsApp as well. (Your application still needs the uploads above.)
                 </span>
               </label>
             </div>
@@ -829,7 +809,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                     <span className="text-[11px] text-gray-400">Not uploaded</span>
                   ) : verdict?.status === "verified" ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
-                      <Check className="h-3 w-3" /> Verified
+                      <Check className="h-3 w-3" /> Saved
                     </span>
                   ) : verdict?.status === "rejected" ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-300">
@@ -905,6 +885,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             )}
           >
             <FaceScan
+              selfieUrl={form.passportPhoto}
               onComplete={handleFaceScanComplete}
               onManualReview={() => {
                 setLivenessMode("manual_review");
@@ -1100,7 +1081,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             <p className="text-gray-400">Phone: <span className="text-white">{form.phone}</span></p>
             <p className="text-gray-400">Plan: <span className="text-white">{getPlanLabel(form.plan, customPlans)}</span></p>
             <p className="text-gray-400">Location: <span className="text-white">{gpsData?.address || form.location || "To be confirmed"}</span></p>
-            <p className="text-gray-400">Documents: <span className="text-emerald-400">3 uploaded + Verified Face Scan</span></p>
+            <p className="text-gray-400">Documents: <span className="text-emerald-400">3 photos uploaded + face recording saved</span></p>
           </div>
 
           <div className="bg-[#051A10]/60 border border-[#065F46] rounded-xl p-5 mt-4">

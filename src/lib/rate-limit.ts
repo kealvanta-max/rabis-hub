@@ -74,6 +74,7 @@ async function upstashPipeline(commands: (string | number)[][]) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(commands),
+    signal: AbortSignal.timeout(2500),
     cache: "no-store",
   });
 
@@ -134,7 +135,8 @@ export async function rateLimit(
       ["TTL", redisKey],
     ]);
 
-    const used = Number(count?.result ?? 1);
+    const used = Number(count?.result);
+    if (!Number.isSafeInteger(used) || used < 1) throw new Error("Invalid limiter response");
     const ttlSeconds = Number(ttl?.result ?? -1);
     const secondsLeft = ttlSeconds > 0 ? ttlSeconds : windowSeconds;
 
@@ -194,9 +196,15 @@ function sweepMemory(now: number) {
   for (const key of excess) memory.delete(key);
 }
 
-/** Best-effort client identity for rate limiting behind Vercel's proxy. */
+/** Vercel overwrites its own forwarding header. Never trust an arbitrary
+ * leftmost value supplied in a public forwarding chain. */
+export function clientIp(request: Request): string {
+  const trusted = request.headers.get("x-vercel-forwarded-for") || request.headers.get("x-real-ip") ||
+    request.headers.get("x-forwarded-for")?.split(",").pop();
+  const value = trusted?.trim();
+  return value && /^[a-f0-9.:]{3,45}$/i.test(value) ? value : "unknown";
+}
+
 export function clientKey(request: Request, scope: string) {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = forwarded || request.headers.get("x-real-ip") || "unknown";
-  return `${scope}:${ip}`;
+  return `${scope}:${clientIp(request)}`;
 }

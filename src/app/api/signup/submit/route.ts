@@ -7,8 +7,18 @@ import { adminFirestore } from "@/lib/server-firestore";
 import { screenDeterministically, readCardIdentity } from "@/lib/kyc-deterministic";
 import { checkName, checkEmail, checkPhone, checkText } from "@/lib/signup-fields";
 import { verifyCaptcha, captchaMessage } from "@/lib/captcha";
-import { probeVideo, verifyLiveness, livenessMessage, livenessConfigured } from "@/lib/video-evidence";
-import { publicIdFromUrl, buildServerFetchUrl } from "@/lib/cloudinary-signed";
+import { probeVideo, summarizeRecording } from "@/lib/video-evidence";
+import { fetchEvidence } from "@/lib/cloudinary-signed";
+import {
+  EVIDENCE, POLICY_VERSION, SLOTS, kindOf,
+  type RecordingCheck,
+} from "@/lib/evidence";
+import {
+  intakeDb, reserveAttempt, stagingRefs, subjectFor, validateSet,
+  type EvidenceSet as EvidenceSlots, type StagedEvidence,
+} from "@/lib/kyc-intake";
+import { RequestError } from "@/lib/request-body";
+import { createAlertInTransaction, deliverAlert } from "@/lib/admin-alerts";
 import { checkIdentityAgainstCard } from "@/lib/kyc-identity-check";
 import { assessCardRisk, type CardRiskAssessment } from "@/lib/kyc-fraud-signals";
 import { dHashFromGrid, hashDistance, SAME_IMAGE_DISTANCE } from "@/lib/perceptual-hash";
@@ -53,60 +63,6 @@ interface EvidenceDigest {
   mime: string;
   bytes: number;
   base64?: string;
-}
-
-async function hashEvidence(url: string, expected: "image" | "video", includeBase64 = false): Promise<EvidenceDigest> {
-  /*
-   * Evidence is uploaded as a private (`authenticated`) Cloudinary asset, so the
-   * stored URL carries no signature and a plain fetch of it returns 401. The
-   * bytes are still needed here — the local screen decodes them — so the request
-   * is signed for this one call.
-   *
-   * A failure to sign is reported as `evidence-unavailable`, which the caller
-   * already treats as a refusal rather than a pass.
-   */
-  const fetchUrl = (() => {
-    const ref = publicIdFromUrl(url);
-    if (!ref) return null;
-    return buildServerFetchUrl(ref) ?? null;
-  })();
-  if (!fetchUrl) throw new Error("evidence-unavailable");
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
-  try {
-    const response = await fetch(fetchUrl, { signal: controller.signal, cache: "no-store", redirect: "error" });
-    if (!response.ok || !response.body) throw new Error("evidence-unavailable");
-    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!contentType.startsWith(`${expected}/`)) throw new Error("evidence-type-invalid");
-    const declared = Number(response.headers.get("content-length") ?? 0);
-    const maxBytes = expected === "video" ? 25 * 1024 * 1024 : 8 * 1024 * 1024;
-    if (declared > maxBytes) throw new Error("evidence-too-large");
-    const reader = response.body.getReader();
-    const hash = crypto.createHash("sha256");
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
-        await reader.cancel();
-        throw new Error("evidence-too-large");
-      }
-      hash.update(value);
-      if (includeBase64) chunks.push(Buffer.from(value));
-    }
-    if (bytes === 0) throw new Error("evidence-empty");
-    return {
-      sha256: hash.digest("hex"),
-      mime: contentType,
-      bytes,
-      ...(includeBase64 ? { base64: Buffer.concat(chunks).toString("base64") } : {}),
-    };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /**
@@ -195,7 +151,13 @@ export async function POST(request: Request) {
    * posted straight to this endpoint never met it. This one is signed by the
    * server, single use, and answered before anything is written.
    */
-  const captcha = verifyCaptcha(body.captchaToken, body.captchaAnswer);
+  const captcha = verifyCaptcha(
+    body.captchaToken,
+    body.captchaAnswer,
+    Date.now(),
+    // The puzzle was issued to the capture device before the account existed.
+    subjectFor(null, request, (request.headers.get("x-rabis-device") || "").trim().slice(0, 64)).uid
+  );
   if (!captcha.ok) {
     return NextResponse.json(
       { error: captchaMessage(captcha.reason), code: "captcha-failed", reason: captcha.reason },
@@ -228,7 +190,22 @@ export async function POST(request: Request) {
     nationality: boundedText(body.nationality, 40) ?? "",
     placeOfIssuance: boundedText(body.placeOfIssuance, 60) ?? "",
   };
-  const documentsDeferred = body.documentsDeferred === true;
+  if (body.documentsDeferred === true) {
+    /*
+     * The "promise the documents on WhatsApp" bypass is closed. An application
+     * without its four verified uploads is not an application; it is a queue
+     * entry nobody can review, and it was how fake submissions avoided the
+     * document checks entirely.
+     */
+    return NextResponse.json(
+      {
+        error: "Add both sides of your Ghana Card, a selfie and the face recording before submitting.",
+        code: "evidence-required",
+      },
+      { status: 422, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const documentsDeferred = false;
   const front = evidenceUrl(body.ghanaCardFront, !documentsDeferred);
   const back = evidenceUrl(body.ghanaCardBack, !documentsDeferred);
   const selfie = evidenceUrl(body.passportPhoto, !documentsDeferred);
@@ -285,6 +262,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Secure signup storage is unavailable" }, { status: 503 });
   }
 
+  /*
+   * The durable signup budget, and the single use of the CAPTCHA nonce. The
+   * hourly counter, the daily upload cap and the per-hash locks were spent at
+   * upload time; this reservation is the submit cap and the replay guard. It
+   * also re-checks that intake is open and this account is not restricted.
+   */
+  try {
+    await reserveAttempt(
+      await intakeDb(),
+      subjectFor(actor, request, (request.headers.get("x-rabis-device") || "").trim()),
+      { type: "submits", nonce: captcha.ok ? captcha.nonce : "" }
+    );
+  } catch (error) {
+    if (error instanceof RequestError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code, retryable: error.status === 422 || error.status === 429 },
+        { status: error.status, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    throw error;
+  }
+
   let evidenceHashes: Record<string, string> = {};
   let screeningState: "screened_pass" | "manual_review_required" | "verification_unavailable" = "manual_review_required";
   let screeningReasons = ["human-review-required"];
@@ -323,171 +322,149 @@ export async function POST(request: Request) {
    */
   let nameVerdict: "match" | "partial" | "mismatch" | "inconclusive" = "inconclusive";
   const digests: Record<string, EvidenceDigest> = {};
-  if (!documentsDeferred) {
+  /* The bytes behind the four uploads, keyed by slot. */
+  let stages: EvidenceSlots;
+  {
+    /*
+     * Claim-bound intake. Every file was staged by this applicant — or by the
+     * capture device that is now creating the account — is single use, has not
+     * expired, sits in the slot the form declares, and its live bytes must hash
+     * to what the upload stored. No URL is ever trusted on its own, and a
+     * reused, stale or swapped file cannot enter the application.
+     */
+    const stageDocs = await Promise.all(stagingRefs(db, body).map((stageRef) => stageRef.get()));
+    const reads = stageDocs.map((doc) => doc.data() as StagedEvidence | undefined);
+    const device = (request.headers.get("x-rabis-device") || "").trim().slice(0, 64);
     try {
-      const [frontDigest, backDigest, selfieDigest] = await Promise.all([
-        /*
-         * Always keep the bytes, not just the hash. The deterministic screener
-         * decodes them locally; when it had to fetch them from Cloudinary there
-         * was a second network hop that could fail, and a failed hop used to
-         * mean "not screened" rather than "not accepted".
-         */
-        hashEvidence(front as string, "image", true),
-        hashEvidence(back as string, "image", true),
-        hashEvidence(selfie as string, "image", true),
-      ]);
-      digests.front = frontDigest;
-      digests.back = backDigest;
-      digests.selfie = selfieDigest;
-      // Video bytes are kept: the container has to be parsed below.
-      if (video) digests.video = await hashEvidence(video, "video", true);
-      evidenceHashes = Object.fromEntries(Object.entries(digests).map(([key, digest]) => [key, digest.sha256]));
-
-      /*
-       * The identity clip is actually examined now.
-       *
-       * It used to be stored on the strength of its content-type header alone,
-       * so a text file renamed `.webm` counted as biometric evidence and nothing
-       * looked at it until Rabi did.
-       *
-       * Two checks, each honest about what it proves:
-       *
-       *   1. The container is parsed here. A text file, a still image or a
-       *      truncated download is refused. We read the real duration and
-       *      confirm a video track exists.
-       *   2. The browser's liveness observations are required, and are signed
-       *      against this clip's SHA-256, so a proof cannot be reused with
-       *      different bytes.
-       *
-       * We cannot decode frames in this runtime - there is no ffmpeg and no
-       * native module available - so this is not certified liveness and the code
-       * does not claim it is. It guarantees the stored file is a real video of a
-       * plausible length, and it raises the cost of a fake clip.
-       */
-      if (video && digests.video) {
-        const clipBytes = Buffer.from(digests.video.base64 ?? "", "base64");
-        const probe = probeVideo(new Uint8Array(clipBytes));
-
-        if (!probe) {
+      stages = validateSet(reads, actor.uid, body);
+    } catch (firstError) {
+      const deviceUid = subjectFor(null, request, device).uid;
+      try {
+        stages = validateSet(reads, deviceUid, body);
+      } catch {
+        if (firstError instanceof RequestError && firstError.code === "evidence-reused") {
           return NextResponse.json(
             {
-              error:
-                "That recording is not a video file we can read. Please record the short check again.",
-              code: "video-unreadable",
-            },
-            { status: 422, headers: { "Cache-Control": "no-store" } }
-          );
-        }
-        if (!probe.ok) {
-          return NextResponse.json(
-            {
-              error:
-                "That recording does not contain a video. Please record the short check again with the camera.",
-              code: "video-unreadable",
-              reason: probe.reason,
-            },
-            { status: 422, headers: { "Cache-Control": "no-store" } }
-          );
-        }
-        /*
-         * A clip shorter than 1.2s cannot contain the smile-then-blink sequence
-         * the scan asks for. A clip longer than 60s is not a liveness check, it
-         * is a recording of something else, and it costs storage.
-         */
-        if (probe.durationMs !== null && probe.durationMs < 1_200) {
-          return NextResponse.json(
-            {
-              error:
-                "That recording is too short to be the face check. Please record the full check again.",
-              code: "video-too-short",
-              durationMs: probe.durationMs,
-            },
-            { status: 422, headers: { "Cache-Control": "no-store" } }
-          );
-        }
-        if (probe.durationMs !== null && probe.durationMs > 60_000) {
-          return NextResponse.json(
-            { error: "That recording is too long. Please record the short check again.", code: "video-too-long" },
-            { status: 422, headers: { "Cache-Control": "no-store" } }
-          );
-        }
-
-        const liveness = verifyLiveness(body.livenessProof, digests.video.sha256);
-        if (!liveness.ok) {
-          /*
-           * `unavailable` means no secret is configured, which is our problem,
-           * not the member's. It is still a refusal: accepting a clip we could
-           * not check would be worse than making someone retry.
-           */
-          console.warn("[signup] liveness proof rejected", {
-            uid: actor.uid,
-            reason: liveness.reason,
-            container: probe.container,
-            durationMs: probe.durationMs,
-          });
-          return NextResponse.json(
-            {
-              error: livenessMessage(liveness.reason),
-              code: "liveness-unverified",
-              reason: liveness.reason,
+              error: "That file has already been used. Please take new photos and record a new face check.",
+              code: "evidence-reused",
               retryable: true,
             },
             { status: 422, headers: { "Cache-Control": "no-store" } }
           );
         }
-
-        // Recorded with the application so Rabi sees what the machine saw.
-        screeningChecks.liveness = {
-          container: probe.container,
-          durationMs: probe.durationMs,
-          width: probe.width,
-          height: probe.height,
-          faceFrames: liveness.claim.faceFrames,
-          smiled: liveness.claim.smiled,
-          blinked: liveness.claim.blinked,
-          verified: "server-signed-client-observation",
-          at: new Date().toISOString(),
-        };
+        return NextResponse.json(
+          {
+            error: "Your uploads have expired or do not match this application. Please take fresh photos and a new recording.",
+            code: "evidence-expired",
+            retryable: true,
+          },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
       }
-
-      /*
-       * The perceptual hash, computed from the bytes already in memory.
-       *
-       * A failure here is not a failure of the application. `dHashFromGrid`
-       * returns null for an image it cannot decode to a grid, and that is
-       * recorded as "unknown" rather than "new" — the difference matters,
-       * because "unknown" must never be counted as evidence that the image is
-       * original.
-       */
-      for (const [field, digest] of Object.entries(digests)) {
-        if (field === "video" || !digest.base64) continue;
-        try {
-          const grid = await decodeToGrid(Buffer.from(digest.base64, "base64"));
-          const hash = dHashFromGrid(grid);
-          if (hash) perceptualHashes[field] = hash;
-        } catch {
-          /* unreadable image: leave the field absent rather than guess */
-        }
-      }
-    } catch {
-      /*
-       * The evidence could not be downloaded at all. Previously this was treated
-       * as "not screened, carry on", which meant a submission whose photos were
-       * unreachable reached Rabi with nothing examined — and a spoofed one looked
-       * identical to a real one. If we cannot see the documents, we cannot
-       * accept a submission that claims to have them.
-       */
-      console.error("[signup] evidence could not be retrieved for screening", { uid: actor.uid });
-      return NextResponse.json(
-        {
-          error:
-            "We could not read the photos you uploaded. Check your connection and submit again, or contact Rabi on WhatsApp.",
-          code: "kyc-evidence-unavailable",
-          retryable: true,
-        },
-        { status: 422, headers: { "Cache-Control": "no-store" } }
-      );
     }
+  }
+
+  try {
+    for (const slot of SLOTS) {
+      const stage = stages[slot];
+      const bytes = await fetchEvidence(stage.url, kindOf(slot), stage.sha256);
+      digests[slot] = {
+        sha256: stage.sha256,
+        mime: kindOf(slot) === "video" ? "video/webm" : "image/jpeg",
+        bytes: bytes.byteLength,
+        base64: Buffer.from(bytes).toString("base64"),
+      };
+    }
+    evidenceHashes = Object.fromEntries(SLOTS.map((slot) => [slot, stages[slot].sha256]));
+
+    /*
+     * The identity clip is examined again here, on the exact bytes being
+     * submitted. The upload route already decoded frames and refused stills,
+     * replays and non-person subjects; this re-check confirms the recording
+     * still carries that analysis and is chained to the selfie in THIS
+     * application. What the machine saw travels to Rabi as a sentence.
+     */
+    if (video && digests.video) {
+      const clipBytes = Buffer.from(digests.video.base64 ?? "", "base64");
+      const probe = probeVideo(new Uint8Array(clipBytes));
+      if (!probe || !probe.ok) {
+        return NextResponse.json(
+          {
+            error: "That recording is not a video file we can read. Please record the short check again.",
+            code: "video-unreadable",
+            retryable: true,
+          },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (probe.durationMs !== null && probe.durationMs < 2500) {
+        return NextResponse.json(
+          { error: "That recording is too short to be the face check. Please record the full check again.", code: "video-too-short", retryable: true },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (probe.durationMs !== null && probe.durationMs > 45_000) {
+        return NextResponse.json(
+          { error: "That recording is too long. Please record the short check again.", code: "video-too-long", retryable: true },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      const check: RecordingCheck | undefined = stages.video.recording;
+      if (
+        !check ||
+        check.clipHash !== stages.video.sha256 ||
+        check.selfieHash !== stages.selfie.sha256 ||
+        !check.motion ||
+        check.faceFrames < 2 ||
+        !check.prompt
+      ) {
+        console.warn("[signup] recording analysis missing or unchained", { uid: actor.uid });
+        return NextResponse.json(
+          {
+            error: "We could not verify the face recording. Please record the face check again with the camera.",
+            code: "video-unverified",
+            retryable: true,
+          },
+          { status: 422, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      // Recorded with the application so Rabi sees what the machine saw.
+      screeningChecks.recording = { ...check, summary: summarizeRecording(check) };
+    }
+
+    /*
+     * The perceptual hash, computed from the bytes already in memory.
+     *
+     * A failure here is not a failure of the application. `dHashFromGrid`
+     * returns null for an image it cannot decode to a grid, and that is
+     * recorded as "unknown" rather than "new" — the difference matters,
+     * because "unknown" must never be counted as evidence that the image is
+     * original.
+     */
+    for (const [field, digest] of Object.entries(digests)) {
+      if (field === "video" || !digest.base64) continue;
+      try {
+        const grid = await decodeToGrid(Buffer.from(digest.base64, "base64"));
+        const hash = dHashFromGrid(grid);
+        if (hash) perceptualHashes[field] = hash;
+      } catch {
+        /* unreadable image: leave the field absent rather than guess */
+      }
+    }
+  } catch {
+    /*
+     * The evidence could not be verified byte-for-byte. If we cannot see the
+     * documents, we cannot accept a submission that claims to have them.
+     */
+    console.error("[signup] evidence could not be verified", { uid: actor.uid });
+    return NextResponse.json(
+      {
+        error: "We could not read the photos you uploaded. Check your connection and submit again, or contact Rabi on WhatsApp.",
+        code: "kyc-evidence-unavailable",
+        retryable: true,
+      },
+      { status: 422, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   /*
@@ -621,7 +598,6 @@ export async function POST(request: Request) {
       console.info("[signup] typed name does not match the card", {
         uid: actor.uid,
         outcome: identity.outcome,
-        cardName: identity.detail.cardName,
       });
     }
   }
@@ -756,20 +732,18 @@ export async function POST(request: Request) {
     screeningChecks = { ...screeningChecks, risk };
 
     if (risk.decision === "auto-refuse") {
-      console.info("[signup] refused on two independent signals", {
-        uid: actor.uid,
-        signals: risk.signals,
-      });
-      return NextResponse.json(
-        {
-          error:
-            "We could not accept these documents. More than one independent check found a problem with them, so this application cannot continue automatically. Message Rabi on WhatsApp if you believe this is a mistake.",
-          code: "kyc-documents-refused",
-          reasons: risk.signals,
-          retryable: false,
-        },
-        { status: 422, headers: { "Cache-Control": "no-store" } }
-      );
+      /*
+       * Policy: a machine never turns an applicant away on its own. Two
+       * agreeing signals become a loud flag at the top of Rabi's queue, not a
+       * verdict — the signals share causes (a re-photographed card shows a
+       * screen AND duplicates pixels), and wrongly refusing a real citizen is
+       * the worse failure for a savings club. The decision and its signals are
+       * stored on the application for her to weigh.
+       */
+      console.info("[signup] two independent risk signals flagged", { uid: actor.uid });
+      screeningReasons = Array.from(
+        new Set([...screeningReasons, ...risk.signals, "machine-refusal-overridden-human-review"])
+      ).slice(0, 40);
     }
 
     if (risk.decision === "flag-for-review") {
@@ -822,6 +796,46 @@ export async function POST(request: Request) {
         }
       }
 
+      /*
+       * Claim the staged evidence: single use, owner bound, and locked. The
+       * rows were written by the upload route with the SHA-256 of the exact
+       * bytes now in this application; if any of them has already been claimed,
+       * expired, or is not this applicant's, the submission stops.
+       */
+      {
+        const stageRefsNow = stagingRefs(db, body);
+        const stageDocsNow = await transaction.getAll(...stageRefsNow);
+        for (const [index, slot] of SLOTS.entries()) {
+          const data = stageDocsNow[index].data() as StagedEvidence | undefined;
+          const accepted = stages[slot];
+          if (!data || data.uid !== accepted.uid || data.sha256 !== accepted.sha256) {
+            throw new Error("evidence-reused");
+          }
+          const lockRef = db.collection("evidenceLocks").doc(data.sha256);
+          const lock = await transaction.get(lockRef);
+          if (!lock.exists || lock.get("claimed") === true) throw new Error("evidence-reused");
+          transaction.update(lockRef, {
+            claimed: true,
+            claimedBy: actor.uid,
+            claimedAt: FieldValue.serverTimestamp(),
+          });
+          transaction.delete(stageRefsNow[index]);
+        }
+      }
+
+      /*
+       * The alert row is part of the same transaction: no application can be
+       * saved without its notification record, so Rabi's queue is never silent
+       * even if every mail transport is down.
+       */
+      createAlertInTransaction(transaction, db, `submit-${actor.uid}`, {
+        uid: actor.uid,
+        name,
+        phone,
+        plan,
+        submittedAtIso: new Date().toISOString(),
+      });
+
       transaction.create(ref, {
         name,
         email,
@@ -854,7 +868,7 @@ export async function POST(request: Request) {
         ghanaCardBack: back,
         passportPhoto: selfie,
         faceScanVideo: video,
-        documentsDeferred: body.documentsDeferred === true,
+        documentsDeferred: false,
         gpsLat: typeof body.gpsLat === "number" && Number.isFinite(body.gpsLat) ? body.gpsLat : 0,
         gpsLng: typeof body.gpsLng === "number" && Number.isFinite(body.gpsLng) ? body.gpsLng : 0,
         gpsAddress: boundedText(body.gpsAddress, 300) ?? "Unknown, pending",
@@ -870,13 +884,11 @@ export async function POST(request: Request) {
         kycScreeningReasons: screeningReasons,
         kycScreeningChecks: screeningChecks,
         kycScreeningModelVersion: "advisory-screening-v2",
-        kycReviewReason: body.documentsDeferred === true
-          ? "Documents promised on WhatsApp; human verification required"
-          : String(screeningState) === "screened_pass"
+        kycReviewReason: String(screeningState) === "screened_pass"
             ? "Automated screening signals recorded; explicit human review still required"
             : screeningReasons.join(", "),
         kycSubmittedAt: FieldValue.serverTimestamp(),
-        kycPolicyVersion: "kyc-review-1",
+        kycPolicyVersion: POLICY_VERSION,
         kycSubmissionVersion: crypto.randomUUID(),
         evidenceHashes,
         /*
@@ -903,8 +915,28 @@ export async function POST(request: Request) {
         whatsappLink: "",
       });
     });
+    // Deliver the alert now; whatever happens, the alert row already exists
+    // and the admin's missed-alert sweep can retry anything unsent.
+    void deliverAlert(db, `submit-${actor.uid}`, {
+      uid: actor.uid,
+      name,
+      phone,
+      plan,
+      submittedAtIso: new Date().toISOString(),
+    });
+
     return NextResponse.json({ ok: true, status: "pending", kycReviewStatus: "manual_review_required", screeningState }, { status: 201 });
   } catch (error) {
+    if (error instanceof Error && error.message === "evidence-reused") {
+      return NextResponse.json(
+        {
+          error: "That file has already been used. Please take new photos and record a new face check.",
+          code: "evidence-reused",
+          retryable: true,
+        },
+        { status: 422, headers: { "Cache-Control": "no-store" } }
+      );
+    }
     if (error instanceof Error && error.message === "application-exists") {
       return NextResponse.json({ error: "An application already exists for this account" }, { status: 409 });
     }
@@ -919,11 +951,8 @@ export async function POST(request: Request) {
      */
     if (error instanceof Error && error.message.startsWith("card-already-claimed:")) {
       const holder = error.message.slice("card-already-claimed:".length);
-      console.info("[signup] card already claimed by another account", {
-        uid: actor.uid,
-        holder,
-        lock: cardLockId,
-      });
+      // No card number, no holder id: logs never carry identity data.
+      console.info("[signup] card already claimed by another account", { uid: actor.uid });
       try {
         await db.collection("cardLockAttempts").add({
           uid: actor.uid,

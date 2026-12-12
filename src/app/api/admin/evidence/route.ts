@@ -1,25 +1,20 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRequest } from "@/lib/server-auth";
-import { buildAccessUrls, signingConfigured, VIEW_TTL_SECONDS } from "@/lib/cloudinary-signed";
+import { publicIdFromUrl, signAdminLink, signingConfigured, VIEW_TTL_SECONDS } from "@/lib/cloudinary-signed";
+import { EVIDENCE, isSlot } from "@/lib/evidence";
 import { rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Issue short-lived signed URLs for one member's evidence.
+ * Issue short-lived, slot-bound links for one member's evidence.
  *
- * Admin only. The browser never sees the raw stored URL and never sees the API
- * secret: it asks for this member's documents, and gets back links that expire
- * in five minutes and cannot be edited into access to anyone else's file.
- *
- * Why the admin page calls this instead of holding the URLs
- * --------------------------------------------------------
- * Evidence is now `type: authenticated`, so the stored URL is inert on its own.
- * The dashboard reads Firestore directly in the browser, so the value it holds
- * is a public id or a URL with no signature. This route is what turns that into
- * something viewable, briefly.
+ * Admin only. The browser never sees the stored URL: it asks for this member's
+ * documents and gets back links into our own streaming proxy that expire in
+ * five minutes, cannot be edited into anyone else's file, and still require an
+ * admin session when opened. The stored URLs themselves never leave the server.
  */
 export async function POST(request: Request) {
   const actor = await authenticateRequest(request);
@@ -35,15 +30,10 @@ export async function POST(request: Request) {
   }
 
   if (!signingConfigured()) {
-    /*
-     * No secret means no signatures, which means no way to read the files at
-     * all. Say so plainly rather than handing back URLs that will 401.
-     */
     return NextResponse.json(
       {
         ok: false,
-        error:
-          "Document signing is not configured. CLOUDINARY_API_SECRET and NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME must both be set.",
+        error: "Document storage is not configured. CLOUDINARY_API_SECRET and NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME must both be set.",
       },
       { status: 503 }
     );
@@ -56,27 +46,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400 });
   }
 
-  /*
-   * Only the three evidence slots are accepted, by name. A caller cannot ask for
-   * "any public id" and use this endpoint as a signing oracle for arbitrary
-   * assets.
-   */
-  const slots = ["ghanaCardFront", "ghanaCardBack", "passportPhoto", "faceScanVideo"] as const;
+  const uid = typeof body.uid === "string" ? body.uid.slice(0, 128) : "";
+  if (!uid) return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400 });
+
+  const exp = Math.floor(Date.now() / 1000) + VIEW_TTL_SECONDS;
   const documents: Record<string, { view: string; download: string }> = {};
   const unavailable: string[] = [];
 
-  for (const slot of slots) {
-    const value = body[slot];
+  for (const [slot, field] of Object.entries(EVIDENCE)) {
+    if (!isSlot(slot)) continue;
+    const value = body[field];
     if (value === undefined || value === null || value === "") continue;
-
-    const urls = buildAccessUrls(value);
-    if (!urls) {
-      // Present in the record but not signable: wrong cloud, wrong folder, or an
-      // older public asset. Reported so the panel can say so honestly.
-      unavailable.push(slot);
+    if (!publicIdFromUrl(value)) {
+      unavailable.push(field);
       continue;
     }
-    documents[slot] = { view: urls.view, download: urls.download };
+    const signature = signAdminLink(uid, slot, exp);
+    const link = `/api/admin/evidence/file?uid=${encodeURIComponent(uid)}&slot=${slot}&exp=${exp}&sig=${signature}`;
+    documents[field] = { view: link, download: `${link}&download=1` };
   }
 
   return NextResponse.json(

@@ -1,30 +1,22 @@
 import { NextResponse } from "next/server";
 
 import { authenticateRequest } from "@/lib/server-auth";
-import { buildAccessUrls, publicIdFromUrl, signingConfigured } from "@/lib/cloudinary-signed";
+import { fetchEvidence, publicIdFromUrl, signingConfigured } from "@/lib/cloudinary-signed";
+import { adminFirestore } from "@/lib/server-firestore";
+import { EVIDENCE, isSlot, kindOf } from "@/lib/evidence";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
- * Prove that a signed link actually opens, against the live Cloudinary account.
+ * Prove that the private evidence pipeline actually opens the stored file.
  *
- * Why this exists
- * ---------------
- * Signature formats are easy to get almost-right. A token that is internally
- * consistent but rejected by Cloudinary looks perfect in a unit test and shows
- * Rabi an empty tile in production, with no clue why. There is no way to know
- * from reading the code: it depends on the account's security settings and on
- * the exact parameter set Cloudinary expects.
- *
- * So the product checks itself. Given one stored evidence URL, this fetches the
- * signed view link and reports the real HTTP status, plus the first part of the
- * response when it is not a 200. Admin only.
- *
- * `ok: true` means Rabi can open documents. `status: 401` means the signature is
- * not accepted and the signing scheme needs revisiting before anyone relies on
- * it. Either way the answer comes from Cloudinary, not from this codebase.
+ * Signature formats are easy to get almost-right. This fetches the bytes the
+ * way the review panel will fetch them — the signed server-side delivery path,
+ * with the stored SHA-256 checked — and reports what really happened. Admin
+ * only. `ok: true` means Rabi can open documents; anything else names the
+ * failure instead of showing an empty tile.
  */
 export async function POST(request: Request) {
   const actor = await authenticateRequest(request);
@@ -36,8 +28,7 @@ export async function POST(request: Request) {
       {
         ok: false,
         configured: false,
-        summary:
-          "Signing is not configured. CLOUDINARY_API_SECRET and NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME must both be set before documents can be opened.",
+        summary: "Document storage is not configured. CLOUDINARY_API_SECRET and NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME must both be set before documents can be opened.",
       },
       { status: 503 }
     );
@@ -50,73 +41,58 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400 });
   }
 
+  const uid = typeof body.uid === "string" ? body.uid.slice(0, 128) : "";
+  const slot = typeof body.slot === "string" && isSlot(body.slot) ? body.slot : null;
   const value = typeof body.url === "string" ? body.url : "";
   const ref = publicIdFromUrl(value);
-  if (!ref) {
+  if (!uid || !slot || !ref) {
     return NextResponse.json(
-      { ok: false, error: "That is not an evidence URL in this account's KYC folder." },
+      { ok: false, error: "That is not an evidence slot in this account's KYC folder." },
       { status: 400 }
     );
   }
 
-  const urls = buildAccessUrls(value);
-  if (!urls) {
-    return NextResponse.json({ ok: false, error: "Could not sign that asset." }, { status: 500 });
-  }
-
   const started = Date.now();
-  let status = 0;
-  let detail = "";
-  let contentType = "";
-
   try {
-    const response = await fetch(urls.view, {
-      method: "GET",
-      cache: "no-store",
-      // Only a prefix is read: the point is the status, not the document.
-      headers: { Range: "bytes=0-63" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    status = response.status;
-    contentType = response.headers.get("content-type") ?? "";
-    if (!response.ok) {
-      detail = (await response.text().catch(() => "")).slice(0, 300);
+    const db = await adminFirestore();
+    const record = db ? await db.doc(`users/${uid}`).get() : null;
+    const expectedHash = (record?.get("evidenceHashes") as Record<string, string> | undefined)?.[slot] ?? "";
+    if (!/^[a-f0-9]{64}$/.test(expectedHash)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          configured: true,
+          reachable: true,
+          publicId: ref.publicId,
+          summary: "That record has no stored hash for this slot, so the file cannot be integrity-checked.",
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
-  } catch (error) {
+    await fetchEvidence(value, kindOf(slot), expectedHash);
+    return NextResponse.json(
+      {
+        ok: true,
+        configured: true,
+        reachable: true,
+        publicId: ref.publicId,
+        resourceType: ref.resourceType,
+        status: 200,
+        durationMs: Date.now() - started,
+        summary: "Private delivery works: the server opened the file and its SHA-256 matched the record.",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch {
     return NextResponse.json(
       {
         ok: false,
         configured: true,
         reachable: false,
         publicId: ref.publicId,
-        summary: `The server could not reach Cloudinary: ${(error as Error).message}`,
+        summary: "The stored file could not be opened or its bytes no longer match the record. Ask the applicant to upload again.",
       },
-      { status: 502 }
+      { headers: { "Cache-Control": "no-store" } }
     );
   }
-
-  const accepted = status === 200 || status === 206;
-
-  return NextResponse.json(
-    {
-      ok: accepted,
-      configured: true,
-      reachable: true,
-      publicId: ref.publicId,
-      resourceType: ref.resourceType,
-      status,
-      contentType,
-      durationMs: Date.now() - started,
-      expiresAt: urls.expiresAt,
-      summary: accepted
-        ? "Signed access works: Cloudinary accepted the signature and returned the file."
-        : status === 401 || status === 403
-          ? `Cloudinary refused the signature (${status}). Documents cannot be opened until the signing scheme matches this account.`
-          : status === 404
-            ? "Cloudinary could not find that asset. It may have been deleted, or the public id is wrong."
-            : `Cloudinary answered ${status}.`,
-      ...(detail ? { detail } : {}),
-    },
-    { headers: { "Cache-Control": "no-store" } }
-  );
 }

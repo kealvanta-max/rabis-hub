@@ -173,12 +173,22 @@ describe("without a durable store", () => {
 });
 
 describe("client identity", () => {
-  it("uses the first forwarded hop, not the whole chain", async () => {
+  it("never trusts a client-chosen leftmost hop in a public forwarding chain", async () => {
+    /* Vercel overwrites its own x-vercel-forwarded-for; a bare forwarded chain
+     * is attacker-controlled at the left, so the trusted value is the platform
+     * header, then the last hop the proxy appended. */
     const { clientKey } = await load();
     const request = new Request("https://example.com", {
       headers: { "x-forwarded-for": "203.0.113.9, 70.41.3.18, 150.172.238.178" },
     });
-    expect(clientKey(request, "upload")).toBe("upload:203.0.113.9");
+    expect(clientKey(request, "upload")).toBe("upload:150.172.238.178");
+    const trusted = new Request("https://example.com", {
+      headers: {
+        "x-forwarded-for": "1.2.3.4, 150.172.238.178",
+        "x-vercel-forwarded-for": "198.51.100.7",
+      },
+    });
+    expect(clientKey(trusted, "upload")).toBe("upload:198.51.100.7");
   });
 
   it("uses x-real-ip when there is no forwarded chain", async () => {

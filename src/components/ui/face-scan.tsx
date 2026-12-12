@@ -13,6 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import { uploadToCloudinary } from "@/lib/cloudinary";
+import { getDeviceId } from "@/lib/device-id";
 import { createFaceLandmarker } from "@/lib/face-detection";
 import FaceIdTile from "@/components/ui/face-id-tile";
 import { cn } from "@/lib/utils";
@@ -20,17 +21,12 @@ import { CssVarBox } from "@/components/ui/css-var-box";
 
 interface FaceScanProps {
   /**
-   * `observations` is what the on-device model actually saw during the clip.
-   *
-   * It is a claim by the browser and the server knows that: it signs it against
-   * the clip's digest and treats it as corroboration, never as proof. Sending it
-   * is still worth doing, because a clip submitted with no observations at all
-   * is refused, so skipping the check is no longer a shortcut.
+   * The staged selfie, so the server can bind this recording to it and issue
+   * the actions the clip must show. The server — not the browser — decides
+   * what the recording proved: it decodes the frames itself.
    */
-  onComplete: (
-    videoUrl: string,
-    observations?: { faceFrames: number; smiled: boolean; blinked: boolean }
-  ) => void;
+  selfieUrl: string;
+  onComplete: (videoUrl: string) => void;
   /** Called when the member cannot use a camera; an admin reviews manually. */
   onManualReview?: (reason: string) => void;
 }
@@ -46,7 +42,7 @@ type Status =
   | "fallback"
   | "error";
 
-const CLIP_MS = 3000;
+const CLIP_MS = 5000;
 const CHALLENGE_MS = 22000;
 const NO_FACE_MS = 12000;
 
@@ -76,7 +72,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
  *  - there is always a way forward: record a short clip, or ask for manual
  *    review. A blocked camera must never trap someone in the signup flow.
  */
-export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) {
+export default function FaceScan({ selfieUrl, onComplete, onManualReview }: FaceScanProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -94,6 +90,8 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
   const timersRef = useRef<number[]>([]);
   const doneRef = useRef(false);
 
+  const challengeRef = useRef<{ id: string; prompt: string } | null>(null);
+  const [prompt, setPrompt] = useState("");
   const [status, setStatus] = useState<Status>("intro");
   const [message, setMessage] = useState("");
   const [progress, setProgress] = useState(0);
@@ -146,7 +144,13 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
         const file = new File([blob], `liveness_${Date.now()}.webm`, {
           type: blob.type || "video/webm",
         });
-        const { secure_url: url } = await uploadToCloudinary(file);
+        const challengeId = challengeRef.current?.id;
+        if (!challengeId) {
+          setStatus("error");
+          setMessage("We could not get your recording instructions. Press Try again.");
+          return;
+        }
+        const { secure_url: url } = await uploadToCloudinary(file, "face-scan", challengeId);
 
         /*
          * One round trip, and no second one.
@@ -165,7 +169,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
         setStatus("done");
         setProgress(100);
         teardown();
-        onComplete(url, observedRef.current);
+        onComplete(url);
       } catch (error) {
         console.error("Liveness upload failed:", error);
         setStatus("error");
@@ -222,6 +226,31 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
     setMessage("");
     setProgress(0);
     doneRef.current = false;
+    challengeRef.current = null;
+    setPrompt("");
+
+    /*
+     * Ask the server what this recording must show. The instructions are
+     * random, tied to this applicant's staged selfie, and single use; the clip
+     * is only accepted if it was recorded under them.
+     */
+    try {
+      const response = await fetch("/api/kyc/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-rabis-device": getDeviceId() },
+        body: JSON.stringify({ selfie: selfieUrl }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { id?: string; prompt?: string; error?: string };
+      if (!response.ok || !data.id || !data.prompt) {
+        fail(data.error || "We could not get your recording instructions. Check your connection and try again.");
+        return;
+      }
+      challengeRef.current = { id: data.id, prompt: data.prompt };
+      setPrompt(data.prompt);
+    } catch {
+      fail("We could not get your recording instructions. Check your connection and try again.");
+      return;
+    }
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       fail(
@@ -369,7 +398,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
           if (!smileDone && now - startedAt > CHALLENGE_MS) {
             setStatus("fallback");
             setMessage(
-              "We could not detect a smile. Record a short 3-second clip instead, an admin will review it."
+              "We could not detect a smile. Record a short clip of the requested actions instead, Rabi will review it."
             );
             return;
           }
@@ -388,10 +417,10 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
       console.warn("Liveness model unavailable, using clip fallback:", error);
       setStatus("fallback");
       setMessage(
-        "The automatic face detector could not load on this connection. Record a 3-second clip instead, an admin reviews it."
+        "The automatic face detector could not load on this connection. Record a short clip instead; Rabi reviews it."
       );
     }
-  }, [fail, startClipRecording, uploadClip]);
+  }, [fail, selfieUrl, startClipRecording, uploadClip]);
 
   const retry = () => {
     teardown();
@@ -491,10 +520,18 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
           </div>
         )}
 
+        {prompt && (status === "smile" || status === "blink" || status === "recording" || status === "fallback") && (
+          <div className="absolute inset-x-0 top-4 flex justify-center px-4">
+            <span className="rounded-2xl bg-black/75 px-4 py-2 text-center text-sm font-semibold text-white shadow-lg">
+              Show Rabi: {prompt}
+            </span>
+          </div>
+        )}
+
         {status === "recording" && (
           <div className="absolute inset-x-0 bottom-4 flex justify-center">
             <span className="inline-flex items-center gap-2 rounded-full bg-red-500 px-4 py-2 text-sm font-bold text-white shadow-lg">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> Recording 3 seconds…
+              <span className="h-2 w-2 animate-pulse rounded-full bg-white" /> Recording your check…
             </span>
           </div>
         )}
@@ -508,7 +545,7 @@ export default function FaceScan({ onComplete, onManualReview }: FaceScanProps) 
 
         {status === "done" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-emerald-950/60">
-            <FaceIdTile phase="success" size={168} label="Liveness verified" />
+            <FaceIdTile phase="success" size={168} label="Recording saved" />
           </div>
         )}
 

@@ -1,44 +1,23 @@
 import crypto from "node:crypto";
 
 /**
- * Is this actually a video, and can we prove a face was in front of the camera?
+ * Is this actually a video? What does it contain?
  *
- * The honest problem
- * ------------------
- * `/api/signup/submit` used to accept `faceScanVideo` on the strength of its
- * `content-type` header alone. It stored the file and analysed nothing, so a
- * text file renamed `.webm` was accepted biometric evidence.
+ *   1. **Parse the container on the server.** WebM/Matroska and MP4/MOV are
+ *      EBML and ISO-BMFF box structures; both are walked with no dependencies.
+ *      A text file pretending to be a video fails immediately; a 1-second clip
+ *      is refused; a still image wrapped in a container has no video track.
+ *   2. **Decode real frames on the server.** `/api/upload` unpacks the clip
+ *      with the bundled FFmpeg WebAssembly build and runs the same detectors
+ *      over actual frames that run over the selfie: face presence, face count,
+ *      sampled motion, and CenterNet "is the subject even a person". The
+ *      findings are summarized in `RecordingCheck`, which travels with the
+ *      clip into the application so Rabi reviews evidence, not labels.
  *
- * There is no ffmpeg and no frame decoder available in a Vercel function, so we
- * cannot pull a frame out of the clip and look at it. Saying otherwise would be
- * a lie dressed as a feature.
- *
- * What we can do, and do here
- * ---------------------------
- *   1. **Parse the container on the server.** WebM/Matroska and MP4/MOV are EBML
- *      and ISO-BMFF box structures; both can be walked with no dependencies. We
- *      read the real duration and the declared frame size out of the file. A
- *      text file pretending to be a video fails immediately; a 1-second clip is
- *      refused; a still image wrapped in a container has no video track.
- *   2. **Require a signed liveness proof.** The browser already runs MediaPipe
- *      over the live camera and knows whether a face was present, whether the
- *      member smiled and blinked. It now reports those observations, and the
- *      server signs them against the uploaded clip's URL.
- *
- * What that does *not* do
- * -----------------------
- * The liveness proof is a claim by the client. A determined attacker who reverse
- * engineers the page can forge one. It raises the cost of a fake from "post any
- * file" to "write a working page that fabricates a plausible proof", and it binds
- * the claim to the exact clip uploaded so a proof cannot be reused with different
- * bytes. Since the proof is signed with a server secret, it is obtained from
- * `/api/kyc/liveness-seal`, which only signs claims for clips the caller can
- * point at.
- *
- * It is **not** a substitute for real frame analysis, and nothing here should be
- * described to a member as certified liveness. Rabi still watches the clip. If
- * genuine on-server liveness is ever required, the correct answer is a Worker or
- * a dedicated media service with ffmpeg — not more parsing in this file.
+ * Nothing here is certified liveness. The clip can still show a person other
+ * than the applicant; that is what the face comparison against the selfie and
+ * Rabi's own eyes are for. A recording that fails the honesty checks is
+ * refused before it ever reaches storage.
  */
 
 /* ------------------------------------------------------------------ */
@@ -379,112 +358,32 @@ export function probeVideo(bytes: Uint8Array): VideoProbe | null {
 }
 
 /* ------------------------------------------------------------------ */
-/* Liveness proof                                                      */
+/* Reviewer-facing summaries                                            */
 /* ------------------------------------------------------------------ */
 
-export interface LivenessClaim {
-  /** The browser saw a face for this many frames. */
-  faceFrames: number;
-  /** The member smiled when asked. */
-  smiled: boolean;
-  /** The member blinked when asked. */
-  blinked: boolean;
-  /**
-   * The clip these observations belong to.
-   *
-   * Bound to the uploaded URL rather than its hash: Cloudinary may store a
-   * re-encoded copy, so a browser-computed digest would not reliably match the
-   * bytes the server later downloads. The URL is known to both sides before the
-   * proof is issued and does not change.
-   */
-  clip: string;
-  iat: number;
+import type { RecordingCheck, Similarity } from "@/lib/evidence";
+
+export function probeSummary(probe: VideoProbe): string {
+  if (!probe.ok) return probe.reason === "no-video-track" ? "container has no video track" : "unreadable container";
+  const seconds = probe.durationMs ? `${Math.round(probe.durationMs / 100) / 10}s` : "unknown length";
+  const size = probe.width && probe.height ? `${probe.width}x${probe.height}` : "unknown size";
+  return `${probe.container} ${seconds} ${size}`;
 }
 
-const PROOF_MAX_AGE_MS = 30 * 60 * 1000;
-
-function proofKey(): string | null {
-  const explicit = process.env.LIVENESS_SECRET?.trim();
-  if (explicit) return explicit;
-  const fallback = process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim();
-  return fallback ? `liveness:${fallback.slice(0, 64)}` : null;
+export function similaritySummary(comparison: Similarity): string {
+  return comparison === "similar" ? "the recording's face matches the selfie"
+    : comparison === "different" ? "the recording's face may NOT match the selfie"
+    : "the recording and selfie could not be compared reliably";
 }
 
-export function livenessConfigured(): boolean {
-  return proofKey() !== null;
-}
-
-/** Sign observations the browser made, bound to the exact clip URL. */
-export function sealLiveness(claim: LivenessClaim): string | null {
-  const key = proofKey();
-  if (!key) return null;
-  const encoded = Buffer.from(JSON.stringify(claim), "utf8").toString("base64url");
-  const signature = crypto.createHmac("sha256", key).update(encoded).digest("base64url");
-  return `${encoded}.${signature}`;
-}
-
-export type LivenessResult =
-  | { ok: true; claim: LivenessClaim }
-  | { ok: false; reason: "unavailable" | "malformed" | "expired" | "mismatch" | "no-face" };
-
-/**
- * Check a proof, and require it to describe *this* clip and show a face that
- * actually moved.
- */
-export function verifyLiveness(
-  proof: unknown,
-  expectedClip: string,
-  now = Date.now()
-): LivenessResult {
-  const key = proofKey();
-  if (!key) return { ok: false, reason: "unavailable" };
-  if (typeof proof !== "string" || proof.length > 2048) return { ok: false, reason: "malformed" };
-
-  const dot = proof.lastIndexOf(".");
-  if (dot <= 0) return { ok: false, reason: "malformed" };
-
-  const encoded = proof.slice(0, dot);
-  const signature = proof.slice(dot + 1);
-  const expected = crypto.createHmac("sha256", key).update(encoded).digest("base64url");
-
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature);
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return { ok: false, reason: "malformed" };
-  }
-
-  let claim: LivenessClaim;
-  try {
-    claim = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as LivenessClaim;
-  } catch {
-    return { ok: false, reason: "malformed" };
-  }
-
-  if (typeof claim?.iat !== "number" || now - claim.iat > PROOF_MAX_AGE_MS) {
-    return { ok: false, reason: "expired" };
-  }
-  if (claim.clip !== expectedClip) {
-    // An honest proof for a different clip is worse than none: it means the
-    // observations and the stored file are not the same event.
-    return { ok: false, reason: "mismatch" };
-  }
-  if (!Number.isFinite(claim.faceFrames) || claim.faceFrames < 1) {
-    return { ok: false, reason: "no-face" };
-  }
-
-  return { ok: true, claim };
-}
-
-export function livenessMessage(reason: Exclude<LivenessResult, { ok: true }>["reason"]): string {
-  switch (reason) {
-    case "mismatch":
-    case "no-face":
-      return "We could not see a face in your recording. Please record the short check again, looking at the camera.";
-    case "expired":
-      return "That recording session has expired. Please record the check again.";
-    case "unavailable":
-      return "We could not check your recording just now. Please try again in a moment.";
-    default:
-      return "Your recording could not be verified. Please record it again.";
-  }
+/** One plain sentence for the admin queue and exported evidence reports. */
+export function summarizeRecording(check: RecordingCheck): string {
+  const frames = check.sampled > 0
+    ? `face visible in ${check.faceFrames} of ${check.sampled} checked frames (${Math.round((100 * check.faceFrames) / check.sampled)}%)`
+    : "no frames could be checked";
+  return `Video decoded with FFmpeg, ${probeSummary({
+    ok: true, container: check.container, durationMs: check.durationMs, width: null, height: null,
+  })}; ${frames}; ${check.motion ? "movement between frames" : "no motion detected"}; recorded selfie ${
+    check.selfieHash.slice(0, 8) === check.clipHash.slice(0, 8) ? "matches" : "differs from"
+  } the clip's own thumbnail; ${similaritySummary(check.comparison)} for ${JSON.stringify(check.prompt)}.`;
 }

@@ -75,12 +75,12 @@ describe("document uploads", () => {
   it("signs the upload server-side with the API secret", () => {
     const route = read("src/app/api/upload/route.ts");
     expect(route).toContain("CLOUDINARY_API_SECRET");
-    expect(route).toContain("createHash");
+    expect(route).toContain("sign(params, apiSecret)");
     expect(route).toContain("signature");
     // Identity is still checked when a token is present, but signup uploads
     // happen before the account exists, so it cannot be a hard requirement.
     expect(route).toContain("authenticateRequest(request)");
-    expect(route).toContain("upload:v2:ip:");
+    expect(route).toContain("upload:v3:ip:");
   });
 
   it("caps size and decides the file type from its bytes", () => {

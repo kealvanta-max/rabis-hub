@@ -24,7 +24,6 @@ export const dynamic = "force-dynamic";
 
 interface PublicTestimonial {
   id: string;
-  userId: string;
   userName: string;
   planName: string;
   rating: number;
@@ -52,7 +51,22 @@ export async function GET() {
     ]);
 
     const rawPlans: unknown = plansSnapshot.exists ? plansSnapshot.get("plans") : null;
-    const customPlans: unknown[] = Array.isArray(rawPlans) ? rawPlans : [];
+    /*
+     * Allowlisted fields only. The stored plan carries a WhatsApp group invite;
+     * publishing it here would let anyone join a members' group without ever
+     * being approved. Joining happens after Rabi approves, from the dashboard.
+     */
+    const customPlans: unknown[] = (Array.isArray(rawPlans) ? rawPlans : []).slice(0, 12).map((entry) => {
+      const plan = (entry ?? {}) as Record<string, unknown>;
+      return {
+        id: typeof plan.id === "string" ? plan.id.slice(0, 40) : "",
+        name: typeof plan.name === "string" ? plan.name.slice(0, 60) : "",
+        description: typeof plan.description === "string" ? plan.description.slice(0, 400) : "",
+        amount: typeof plan.amount === "number" ? plan.amount : 0,
+        durationDays: typeof plan.durationDays === "number" ? plan.durationDays : 0,
+        features: Array.isArray(plan.features) ? plan.features.slice(0, 8).map((f) => String(f).slice(0, 120)) : [],
+      };
+    });
 
     /*
      * The document shape is stated here rather than inferred. The Admin SDK's
@@ -75,7 +89,6 @@ export async function GET() {
 
         return {
           id: document.id,
-          userId: typeof data.userId === "string" ? data.userId : "",
           userName: typeof data.userName === "string" ? data.userName : "Member",
           planName: typeof data.planName === "string" ? data.planName : "",
           rating: typeof data.rating === "number" ? data.rating : 5,

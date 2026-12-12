@@ -23,8 +23,8 @@ import crypto from "node:crypto";
  * - **Answer never travels in the token.** It is hashed with the nonce, so the
  *   token cannot be decoded into the answer by reading the browser's network tab
  *   and "solving" a puzzle the server already answered.
- * - **Single use** comes from the existing rate limiter, so a solved puzzle
- *   cannot be replayed a thousand times.
+ * - Bound to the signed-in account. The submission transaction consumes the
+ *   nonce. Simple arithmetic is not bot protection on its own.
  * - **Fails closed.** If the secret is missing, `issue` and `verify` both refuse
  *   rather than quietly accepting anything.
  */
@@ -43,9 +43,7 @@ export interface CaptchaPayload {
   nonce: string;
   /** Hash of the correct answer. Never the answer itself. */
   answer: string;
-  /** Sum is published in an obvious way only for the widget; see below. */
-  a: number;
-  b: number;
+
 }
 
 function secret(): string | null {
@@ -60,7 +58,7 @@ function secret(): string | null {
   const explicit = process.env.CAPTCHA_SECRET?.trim();
   if (explicit) return explicit;
   const fallback = process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim();
-  return fallback ? `captcha:${fallback.slice(0, 64)}` : null;
+  return fallback ? crypto.createHmac("sha256", fallback).update("signup-captcha-v2").digest("hex") : null;
 }
 
 const answerHash = (nonce: string, answer: string, key: string) =>
@@ -82,7 +80,7 @@ function safeEqual(left: string, right: string): boolean {
  * Invent a puzzle. Returns null when the server has no secret, which callers
  * must treat as "refuse", never as "let them through".
  */
-export function issueChallenge(now = Date.now()): (CaptchaChallenge & { payload: CaptchaPayload }) | null {
+export function issueChallenge(now = Date.now(), uid = ""): (CaptchaChallenge & { payload: CaptchaPayload }) | null {
   const key = secret();
   if (!key) return null;
 
@@ -96,25 +94,24 @@ export function issueChallenge(now = Date.now()): (CaptchaChallenge & { payload:
     iat: now,
     nonce,
     answer: answerHash(nonce, String(a + b), key),
-    a,
-    b,
   };
 
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const token = `${encoded}.${sign(encoded, key)}`;
+  const token = `${encoded}.${sign(`${uid}:${encoded}`, key)}`;
 
   return { token, question: `${a} + ${b}`, payload };
 }
 
 export type CaptchaResult =
-  | { ok: true }
+  | { ok: true; nonce: string }
   | { ok: false; reason: "unavailable" | "malformed" | "expired" | "wrong" };
 
 /** Check a token against the answer the caller supplied. */
 export function verifyCaptcha(
   token: unknown,
   answer: unknown,
-  now = Date.now()
+  now = Date.now(),
+  uid = ""
 ): CaptchaResult {
   const key = secret();
   if (!key) return { ok: false, reason: "unavailable" };
@@ -132,7 +129,7 @@ export function verifyCaptcha(
 
   const encoded = token.slice(0, dot);
   const signature = token.slice(dot + 1);
-  if (!safeEqual(sign(encoded, key), signature)) {
+  if (!safeEqual(sign(`${uid}:${encoded}`, key), signature)) {
     return { ok: false, reason: "malformed" };
   }
 
@@ -159,7 +156,7 @@ export function verifyCaptcha(
     return { ok: false, reason: "wrong" };
   }
 
-  return { ok: true };
+  return { ok: true, nonce: payload.nonce };
 }
 
 /** Whether CAPTCHA can work in this deployment at all. */

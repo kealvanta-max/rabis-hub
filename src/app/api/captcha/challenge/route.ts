@@ -1,45 +1,37 @@
 import { NextResponse } from "next/server";
-
-import { issueChallenge, captchaConfigured } from "@/lib/captcha";
-import { rateLimit, clientKey } from "@/lib/rate-limit";
+import { issueChallenge } from "@/lib/captcha";
+import { subjectFor } from "@/lib/kyc-intake";
+import { errorResponse, RequestError } from "@/lib/request-body";
+import { clientKey, rateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * Hand the browser a puzzle the server will later check.
+ * Issue the signup arithmetic puzzle.
  *
- * The answer is hashed here and never leaves; the token is signed, so the server
- * can verify it later without storing anything. Rate-limited because inventing
- * puzzles costs CPU and a script could otherwise farm them.
+ * The token is bound to the capture device (the signup runs before the account
+ * exists), not to a session, and the submission consumes its nonce exactly
+ * once. Simple arithmetic is a speed bump against naive scripts; the durable
+ * budgets and one-use evidence hashes are the real controls.
  */
-export async function GET(request: Request) {
-  const limit = await rateLimit(clientKey(request, "captcha:challenge"), 30, 60);
-  if (!limit.success) {
+export async function POST(request: Request) {
+  try {
+    if (!(await rateLimit(clientKey(request, "captcha"), 60, 60)).success) {
+      throw new RequestError(429, "rate-limited", "Please wait a minute before trying again.", 60);
+    }
+    const device = (request.headers.get("x-rabis-device") || "").trim().slice(0, 64);
+    if (!device) throw new RequestError(400, "device-required", "Reload the page and try again.");
+    const subject = subjectFor(null, request, device);
+    const challenge = issueChallenge(Date.now(), subject.uid);
+    if (!challenge) {
+      throw new RequestError(503, "captcha-unavailable", "The security question is not available right now. Try again shortly.");
+    }
     return NextResponse.json(
-      { ok: false, error: "Too many challenges. Please wait a moment." },
-      { status: 429, headers: { "Retry-After": String(Math.max(1, Math.ceil((limit.resetAt - Date.now()) / 1000))) } }
+      { token: challenge.token, question: challenge.question },
+      { headers: { "Cache-Control": "private, no-store" } }
     );
+  } catch (error) {
+    return errorResponse(error);
   }
-
-  if (!captchaConfigured()) {
-    /*
-     * No secret means we cannot sign or verify. Say so plainly: the signup route
-     * will refuse rather than pretend the check happened.
-     */
-    return NextResponse.json(
-      { ok: false, error: "The security question is not configured on this server." },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-
-  const challenge = issueChallenge();
-  if (!challenge) {
-    return NextResponse.json({ ok: false, error: "Could not issue a challenge." }, { status: 503 });
-  }
-
-  return NextResponse.json(
-    { ok: true, token: challenge.token, question: challenge.question },
-    { headers: { "Cache-Control": "no-store" } }
-  );
 }

@@ -119,7 +119,7 @@ export default function FaceIdTile({
               PILL[phase]
             )}
           >
-            {phase === "success" ? "Verified" : phase === "scanning" ? "Scanning" : "Tap to scan"}
+            {phase === "success" ? "Done" : phase === "scanning" ? "Scanning" : "Tap to scan"}
           </span>
         </span>
       </button>

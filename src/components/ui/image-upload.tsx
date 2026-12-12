@@ -204,7 +204,9 @@ export default function ImageUpload({
        * back as a 422 with a sentence a member can act on, and it is shown
        * here, at the upload box, not five steps later.
        */
-      const uploaded = await uploadToCloudinary(file, verify === "selfie" ? "selfie" : "document");
+      const slot =
+        verify === "selfie" ? "selfie" : verify === "id-back" ? "ghana-card-back" : "ghana-card-front";
+      const uploaded = await uploadToCloudinary(file, slot);
       onUpload(uploaded.secure_url);
       if (verify) {
         /*

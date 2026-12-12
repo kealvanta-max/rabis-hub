@@ -61,6 +61,35 @@ const nextConfig = {
          */
         "./node_modules/@tensorflow/tfjs-converter/dist/tf-converter.node.js",
         "./public/kyc/face/**",
+        /*
+         * The object cross-check (CenterNet) and the video decoder (FFmpeg
+         * wasm) are loaded from disk at request time by the same function.
+         * Without these lines the cross-check silently reports
+         * "classifier-unavailable" in production.
+         */
+        "./node_modules/@vladmandic/human/models/centernet.json",
+        "./node_modules/@vladmandic/human/models/centernet.bin",
+        "./node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.wasm",
+        "./public/kyc/tfjs/**",
+      ],
+      /*
+       * Submit re-runs the face detector over the referenced selfie (a client
+       * that talks to the API directly bypasses the upload screen), so it needs
+       * the same detector assets as /api/upload.
+       */
+      "/api/signup/submit": [
+        "./node_modules/@vladmandic/face-api/model/ssd_mobilenetv1_model.bin",
+        "./node_modules/@vladmandic/face-api/model/ssd_mobilenetv1_model-weights_manifest.json",
+        "./node_modules/@vladmandic/face-api/model/tiny_face_detector_model.bin",
+        "./node_modules/@vladmandic/face-api/model/tiny_face_detector_model-weights_manifest.json",
+        "./node_modules/@vladmandic/face-api/model/face_landmark_68_model.bin",
+        "./node_modules/@vladmandic/face-api/model/face_landmark_68_model-weights_manifest.json",
+        "./node_modules/@vladmandic/face-api/dist/face-api.node-wasm.js",
+        "./node_modules/@tensorflow/tfjs-core/dist/tf-core.node.js",
+        "./node_modules/@tensorflow/tfjs-backend-wasm/dist/tf-backend-wasm.node.js",
+        "./node_modules/@tensorflow/tfjs-backend-cpu/dist/tf-backend-cpu.node.js",
+        "./node_modules/@tensorflow/tfjs-converter/dist/tf-converter.node.js",
+        "./public/kyc/face/**",
       ],
     },
   },

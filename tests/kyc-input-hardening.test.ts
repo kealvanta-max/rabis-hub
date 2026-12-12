@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { issueChallenge, verifyCaptcha, captchaConfigured, captchaMessage } from "@/lib/captcha";
 import { checkName, checkEmail, checkPhone, checkText } from "@/lib/signup-fields";
-import { sealLiveness, verifyLiveness, livenessConfigured } from "@/lib/video-evidence";
+import { checkChallenge, stagingRefs, validateSet, type Challenge, type StagedEvidence } from "@/lib/kyc-intake";
+import { EVIDENCE } from "@/lib/evidence";
 
 const SECRET = "test-secret-value-that-is-long-enough-to-be-plausible";
 
 beforeEach(() => {
   vi.stubEnv("CAPTCHA_SECRET", SECRET);
-  vi.stubEnv("LIVENESS_SECRET", SECRET);
+  vi.stubEnv("NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME", "test-cloud");
   vi.stubEnv("FIREBASE_SERVICE_ACCOUNT_KEY", "");
 });
 
@@ -38,10 +39,14 @@ describe("server-side captcha", () => {
     // The sum must not be recoverable from the token, or a bot could solve it
     // straight out of the network tab.
     expect(payload).not.toHaveProperty("sum");
-    expect(JSON.stringify(payload)).not.toContain(challenge.question.replace(" + ", ""));
-
+    // No field may *be* the answer. (A substring test on the whole JSON would
+    // also flag random digits in the nonce or timestamp, which proves nothing.)
     const [a, b] = challenge.question.split(" + ").map(Number);
-    // The two addends are sent for display, which is fine; the answer is hashed.
+    for (const value of Object.values(payload)) {
+      expect(String(value)).not.toBe(String(a + b));
+    }
+
+    // The answer is hashed; the addends are shown to the member.
     expect(payload.answer).not.toBe(String(a + b));
   });
 
@@ -135,50 +140,114 @@ describe("strict field checks", () => {
 
 /* ------------------------------------------------------------------ */
 
-describe("liveness proof", () => {
-  const clip = "https://res.cloudinary.com/demo/video/upload/rabis-kyc/abc123.webm";
+describe("one-time staged evidence", () => {
+  const uid = "applicant-1";
+  const now = Date.now();
+  const hex = (n: number) => n.toString(16).padStart(32, "0");
+  const urlFor = (n: number, kind: "image" | "video" = "image") =>
+    `https://res.cloudinary.com/test-cloud/${kind}/authenticated/rabis-kyc/${hex(n)}.${kind === "video" ? "webm" : "jpg"}`;
+  const sha = (n: number) => n.toString(16).padStart(64, "a");
+  const recording = {
+    prompt: "Hold up 3 fingers beside your face, then nod slowly.",
+    container: "webm" as const,
+    durationMs: 5000,
+    faceFrames: 4,
+    sampled: 6,
+    motion: true,
+    selfieHash: sha(2),
+    clipHash: sha(4),
+    comparison: "inconclusive" as const,
+  };
+  const build = () => {
+    const stages: Array<StagedEvidence | undefined> = [
+      { uid, slot: "front", url: urlFor(1), sha256: sha(1), expiresAt: now + 60_000 },
+      { uid, slot: "back", url: urlFor(2), sha256: sha(2), expiresAt: now + 60_000 },
+      { uid, slot: "selfie", url: urlFor(3), sha256: sha(3), expiresAt: now + 60_000 },
+      { uid, slot: "video", url: urlFor(4, "video"), sha256: sha(4), expiresAt: now + 60_000, recording: { ...recording, selfieHash: sha(3) } },
+    ];
+    const body = Object.fromEntries(
+      ["front", "back", "selfie", "video"].map((slot, index) => [EVIDENCE[slot as keyof typeof EVIDENCE], (stages[index] as StagedEvidence).url])
+    );
+    return { stages, body };
+  };
 
-  it("round-trips a genuine proof for the clip it names", () => {
-    const proof = sealLiveness({ clip, faceFrames: 42, smiled: true, blinked: true, iat: Date.now() })!;
-    const result = verifyLiveness(proof, clip);
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.claim.faceFrames).toBe(42);
+  it("accepts a consistent set and binds each file to its slot", () => {
+    const { stages, body } = build();
+    const result = validateSet(stages, uid, body, now);
+    expect(result.front.url).toBe(urlFor(1));
+    expect(result.video.recording?.prompt).toContain("fingers");
   });
 
-  it("refuses a proof used against a different clip", () => {
-    const proof = sealLiveness({ clip, faceFrames: 42, smiled: true, blinked: true, iat: Date.now() })!;
-    const other = "https://res.cloudinary.com/demo/video/upload/rabis-kyc/other.webm";
-    expect(verifyLiveness(proof, other)).toEqual({ ok: false, reason: "mismatch" });
+  it("refuses a file moved to another slot", () => {
+    const { stages, body } = build();
+    body[EVIDENCE.front] = urlFor(2);
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
   });
 
-  it("refuses a proof that claims no face was ever seen", () => {
-    const proof = sealLiveness({ clip, faceFrames: 0, smiled: false, blinked: false, iat: Date.now() })!;
-    expect(verifyLiveness(proof, clip)).toEqual({ ok: false, reason: "no-face" });
+  it("refuses a file that belongs to another applicant", () => {
+    const { stages, body } = build();
+    stages[0] = { ...(stages[0] as StagedEvidence), uid: "someone-else" };
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
   });
 
-  it("refuses a tampered proof", () => {
-    const proof = sealLiveness({ clip, faceFrames: 42, smiled: true, blinked: true, iat: Date.now() })!;
-    const [payload] = proof.split(".");
-    expect(verifyLiveness(`${payload}.forged`, clip).ok).toBe(false);
-    expect(verifyLiveness("", clip).ok).toBe(false);
-    expect(verifyLiveness(undefined, clip).ok).toBe(false);
+  it("refuses expired uploads", () => {
+    const { stages, body } = build();
+    stages[1] = { ...(stages[1] as StagedEvidence), expiresAt: now - 1 };
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
   });
 
-  it("refuses a stale proof", () => {
-    const proof = sealLiveness({
-      clip,
-      faceFrames: 42,
-      smiled: true,
-      blinked: true,
-      iat: Date.now() - 31 * 60 * 1000,
-    })!;
-    expect(verifyLiveness(proof, clip)).toEqual({ ok: false, reason: "expired" });
+  it("refuses the same bytes used for two slots", () => {
+    const { stages, body } = build();
+    stages[2] = { ...(stages[2] as StagedEvidence), sha256: sha(1) };
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
   });
 
-  it("fails closed without a secret", () => {
-    vi.stubEnv("LIVENESS_SECRET", "");
-    expect(livenessConfigured()).toBe(false);
-    expect(sealLiveness({ clip, faceFrames: 1, smiled: true, blinked: true, iat: Date.now() })).toBeNull();
-    expect(verifyLiveness("anything", clip)).toEqual({ ok: false, reason: "unavailable" });
+  it("refuses a recording whose analysis does not chain to these files", () => {
+    const { stages, body } = build();
+    const broken = { ...(stages[3] as StagedEvidence) };
+    broken.recording = { ...recording, selfieHash: sha(9), clipHash: sha(4) };
+    stages[3] = broken;
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
+
+    const still = { ...(stages[3] as StagedEvidence) };
+    still.recording = { ...recording, selfieHash: sha(3), motion: false };
+    stages[3] = still;
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
+
+    const noFace = { ...(stages[3] as StagedEvidence) };
+    noFace.recording = { ...recording, selfieHash: sha(3), faceFrames: 0 };
+    stages[3] = noFace;
+    expect(() => validateSet(stages, uid, body, now)).toThrow();
+  });
+
+  it("refuses the documentsDeferred shortcut outright", () => {
+    const { body } = build();
+    const fakeDb = { doc: (path: string) => ({ path }) } as never;
+    expect(() => stagingRefs(fakeDb, { ...body, documentsDeferred: true })).toThrow();
+  });
+});
+
+describe("recording challenges", () => {
+  const now = Date.now();
+  const challenge = (id: string, issuedAt: number): Challenge => ({
+    id,
+    issuedAt,
+    prompt: "Hold up 3 fingers beside your face, then nod slowly.",
+    selfie: "https://res.cloudinary.com/test-cloud/image/authenticated/rabis-kyc/aa.jpg",
+    selfieHash: "a".repeat(64),
+  });
+
+  it("accepts its own fresh id exactly once", () => {
+    const mine = challenge("c1", now - 5000);
+    expect(checkChallenge(mine, "c1", now).id).toBe("c1");
+  });
+
+  it("refuses another challenge's id, a missing one, or a stale one", () => {
+    const mine = challenge("c1", now - 5000);
+    expect(() => checkChallenge(mine, "c2", now)).toThrow();
+    expect(() => checkChallenge(undefined, "c1", now)).toThrow();
+    expect(() => checkChallenge(mine, "c1", now - 4000)).toThrow(); // answered before it was issued
+    expect(() => checkChallenge(challenge("c1", now - 10 * 60_000), "c1", now)).toThrow(); // expired
+    expect(() => checkChallenge(challenge("c1", now), "c1", now)).toThrow(); // too fast to be human
   });
 });
