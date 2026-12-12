@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Camera, Check, Loader2, ShieldAlert, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { KycRejectionError, uploadToCloudinary, type UploadedEvidence } from "@/lib/cloudinary";
@@ -151,6 +151,45 @@ export default function ImageUpload({
   onVerdict,
   onFailure,
 }: ImageUploadProps) {
+  /*
+   * Evidence is uploaded as a private Cloudinary asset, so the stored URL will
+   * not render: it carries no signature. Showing it directly would greet the
+   * member with a broken image right after she photographed her Ghana Card.
+   *
+   * So the URL is exchanged for a short-lived signed one. Until that arrives we
+   * show a calm placeholder rather than an empty box, because "the photo did not
+   * upload" and "the preview is loading" must not look the same.
+   */
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  useEffect(() => {
+    if (!value) {
+      setPreviewUrl(null);
+      setPreviewFailed(false);
+      return;
+    }
+    let cancelled = false;
+    setPreviewFailed(false);
+    void fetch("/api/evidence/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: value }),
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { ok?: boolean; url?: string } | null) => {
+        if (cancelled) return;
+        if (data?.ok && data.url) setPreviewUrl(data.url);
+        else setPreviewFailed(true);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [value]);
+
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -293,12 +332,24 @@ export default function ImageUpload({
       {value ? (
         <div>
           <div className="group relative overflow-hidden rounded-2xl border border-white/10">
-            <BlurUpImage
-              src={value}
-              alt={label}
-              eager
-              className="h-40 w-full object-cover"
-            />
+            {previewUrl ? (
+              <BlurUpImage
+                src={previewUrl}
+                alt={label}
+                eager
+                className="h-40 w-full object-cover"
+              />
+            ) : previewFailed ? (
+              <div className="grid h-40 w-full place-items-center px-3 text-center">
+                <span className="text-[11px] text-amber-300">
+                  Photo saved, but the preview could not load. You can continue.
+                </span>
+              </div>
+            ) : (
+              <div className="grid h-40 w-full place-items-center">
+                <span className="text-[11px] text-gray-400">Opening preview…</span>
+              </div>
+            )}
             <button
               type="button"
               onClick={reset}
