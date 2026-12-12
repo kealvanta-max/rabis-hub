@@ -206,7 +206,7 @@ export default function UserDetailModal({
       <div className="space-y-5">
         {/* Identity */}
         <div className="flex items-start gap-3">
-          <MemberAvatar name={user.name} src={user.passportPhoto} size={56} />
+          <MemberAvatar name={user.name} src={signed.passportPhoto?.view ?? undefined} size={56} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h4 className="min-w-0 truncate font-grotesk text-lg font-semibold text-white">{user.name}</h4>
