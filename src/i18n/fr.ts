@@ -8,7 +8,6 @@ const fr = {
   // Navigation
   nav_plans: "Plans",
   nav_calculator: "Calculateur",
-  nav_reviews: "Avis",
   nav_contact: "Contact",
   nav_dashboard: "Tableau de bord",
   nav_admin: "Admin",

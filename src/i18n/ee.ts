@@ -8,7 +8,6 @@ const ee = {
   // Navigation
   nav_plans: "Dodokpɔ",
   nav_calculator: "Xexlẽdzesi",
-  nav_reviews: "Nuŋlɔɖiawo",
   nav_contact: "Ka mía ƒu",
   nav_dashboard: "Wò teƒe",
   nav_admin: "Ðusifiala",

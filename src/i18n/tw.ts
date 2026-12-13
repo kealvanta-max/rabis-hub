@@ -8,7 +8,6 @@ const tw = {
   // Navigation
   nav_plans: "Nhyehyɛe",
   nav_calculator: "Akontabuo",
-  nav_reviews: "Nsɛm a wɔaka",
   nav_contact: "Di nkitahodi",
   nav_dashboard: "W'akontaa",
   nav_admin: "Panin",

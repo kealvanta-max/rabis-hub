@@ -8,7 +8,6 @@ const ga = {
   // Navigation
   nav_plans: "Dɔŋŋ shiɛ",
   nav_calculator: "Kaŋ mlɛ",
-  nav_reviews: "Gbɛi tsɔi",
   nav_contact: "Ka yɛ",
   nav_dashboard: "Ni shikpɔŋ",
   nav_admin: "Mantse",
