@@ -65,8 +65,19 @@ export default function Navigation() {
         scrolled ? "lg-surface" : "bg-transparent"
       }`}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 sm:h-20">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        {/*
+          Three tracks, not `justify-between`.
+
+          With justify-between the link pill sat wherever the wordmark and the
+          account cluster happened to leave it, so it drifted left or right as
+          the language name or the sign-in label changed length and never looked
+          centred. `1fr auto 1fr` pins it to the middle of the header and gives
+          the two outer tracks equal weight, so the wordmark and the actions
+          cannot push it around. Below 1024 the grid collapses back to flex,
+          because on a tablet there is a hamburger instead of a pill.
+        */}
+        <div className="nav-bar h-16 sm:h-20">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3 group" onClick={() => setMenuOpen(false)}>
             <Image 
@@ -82,10 +93,13 @@ export default function Navigation() {
             </span>
           </Link>
 
-          {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-2">
+          {/* Desktop nav: the pill in the middle track */}
+          <div className="nav-links hidden lg:flex">
             <LiquidGlassNav items={primaryItems} activeHref={activeHref} ariaLabel="Main navigation" />
+          </div>
 
+          {/* Desktop account actions: the right track */}
+          <div className="nav-actions hidden lg:flex">
             {user ? (
               <>
                 {isAdmin ? (
@@ -114,19 +128,21 @@ export default function Navigation() {
               <>
                 <Link
                   href="/auth?mode=signin"
-                  className="px-4 py-2 text-sm text-gray-300 hover:text-white transition-colors"
+                  className="px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:text-white"
                 >
                   {t.nav_signin}
                 </Link>
                 <Link
                   href="/auth?mode=signup"
                   /*
-                   * The most-pressed control on the site, so it gets the full
-                   * hover language: a two percent lift, a brighter gold, and the
-                   * emerald halo. `hover-glow` scales to 1.03 and stops there,
-                   * because at 5 percent the label resamples and the text blurs.
+                   * Brand emerald, not the gold gradient. Against the emerald
+                   * hero the gradient read as a neon light source, and it made
+                   * the header the brightest thing on a page whose job is to
+                   * point at the hero's own CTA. `.nav-join` hovers *darker*,
+                   * which is what a real button does; the values are in
+                   * globals.css with the reason.
                    */
-                  className="hover-glow ml-2 inline-flex min-h-[44px] items-center rounded-xl bg-gradient-to-r from-primary to-gold-accent px-5 text-sm font-semibold text-navy-dark shadow-lg shadow-primary/20 transition-[filter,box-shadow,transform] hover:brightness-110"
+                  className="nav-join ml-2"
                 >
                   {t.nav_join}
                 </Link>
@@ -140,7 +156,7 @@ export default function Navigation() {
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className="md:hidden text-gray-300 hover:text-white transition-colors cursor-pointer"
+            className="text-gray-300 transition-colors hover:text-white lg:hidden cursor-pointer"
             aria-label="Toggle menu"
             aria-expanded={menuOpen}
             aria-controls="mobile-menu"
@@ -160,7 +176,7 @@ export default function Navigation() {
 
       {/* Mobile menu */}
       {menuOpen && (
-        <div id="mobile-menu" className="lg-surface md:hidden rounded-b-3xl">
+        <div id="mobile-menu" className="lg-surface lg:hidden rounded-b-3xl">
           <div className="px-4 py-4 space-y-1">
             <MobileLink href="/#plans" onClick={() => setMenuOpen(false)}>{t.nav_plans}</MobileLink>
             <MobileLink href="/#calculator" onClick={() => setMenuOpen(false)}>{t.nav_calculator}</MobileLink>

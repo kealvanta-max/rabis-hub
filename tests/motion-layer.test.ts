@@ -163,16 +163,37 @@ describe("magnetic buttons", () => {
   it("never nests a button inside the hero's anchor", () => {
     /*
      * `<a><button>` is invalid HTML, and it gives a screen reader two controls
-     * for one action. The visual half of the hero CTA is a span that inherits
-     * the button's look, and the anchor keeps the accessible name.
+     * for one action.
+     *
+     * The hero's primary action is now a plain anchor with its label inside it:
+     * a solid emerald pill rather than the ShimmerButton's dark panel, because
+     * the primary has to outrank the secondary at a glance and a dark shimmer
+     * panel did not. `ShimmerButton` keeps `asChildOfLink` for any caller that
+     * still wants its look inside a link, and the fence stays on both.
      */
     const shimmer = code("src/components/ui/shimmer-button.tsx");
     expect(shimmer).toContain("asChildOfLink");
     expect(shimmer).toMatch(/if \(asChildOfLink\) \{[\s\S]{0,160}<span/);
 
     const hero = code("src/components/home/hero.tsx");
-    expect(hero).toContain("asChildOfLink");
     expect(hero).not.toMatch(/<Link[\s\S]{0,600}<button/);
+    expect(hero).not.toMatch(/<Link[\s\S]{0,600}<ShimmerButton/);
+    // The label lives inside the anchor, so the anchor has an accessible name.
+    expect(hero).toMatch(/href="\/auth\?mode=signup"[\s\S]{0,900}\{t\.hero_cta\}/);
+  });
+
+  it("separates the primary action from the secondary one", () => {
+    /*
+     * They were 16 pixels apart and both dark, so on a phone they read as one
+     * control with a seam down the middle. The primary is now filled brand
+     * emerald, the secondary is a ghost with a one pixel border, and the gap is
+     * wide enough that the two weights are read as two things.
+     */
+    const hero = code("src/components/home/hero.tsx");
+    expect(hero).toMatch(/\bgap-6\b/);
+    expect(hero).toMatch(/lg:gap-8/);
+    expect(hero).toMatch(/bg-primary px-8/);
+    expect(hero).toMatch(/bg-transparent px-8/);
   });
 
   it("keeps the secondary action still", () => {
