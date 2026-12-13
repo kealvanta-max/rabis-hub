@@ -38,11 +38,30 @@ describe("server-side captcha", () => {
     // The sum must not be recoverable from the token, or a bot could solve it
     // straight out of the network tab.
     expect(payload).not.toHaveProperty("sum");
-    expect(JSON.stringify(payload)).not.toContain(challenge.question.replace(" + ", ""));
 
     const [a, b] = challenge.question.split(" + ").map(Number);
     // The two addends are sent for display, which is fine; the answer is hashed.
     expect(payload.answer).not.toBe(String(a + b));
+
+    /*
+     * Searching the whole serialised token for the digits of the sum looked
+     * like a stronger check and was actually a coin flip: the payload carries an
+     * `iat` millisecond timestamp and a 22 character nonce, so a two digit
+     * string turns up in them about 44% of the time. It also searched the
+     * addends, which are deliberately in the token, so "7 + 9" tripped its own
+     * check. The claim worth pinning is narrower and true: no field holds the
+     * answer, and the only numeric fields are the two addends.
+     */
+    const numericFields = Object.entries(payload)
+      .filter(([, value]) => typeof value === "number")
+      .map(([key]) => key)
+      .sort();
+    expect(numericFields).toEqual(["a", "b", "iat"]);
+    expect(typeof payload.answer).toBe("string");
+    expect(payload.answer).not.toBe(String(a + b));
+    // Everything except the timestamp and the two addends must be opaque.
+    expect(payload).not.toHaveProperty("question");
+    expect(payload).not.toHaveProperty("expected");
   });
 
   it("refuses a token someone edited", () => {
