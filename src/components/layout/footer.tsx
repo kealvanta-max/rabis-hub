@@ -42,7 +42,6 @@ export default function Footer() {
             <ul className="space-y-2.5">
               <FooterLink href="/#plans">Our Plans</FooterLink>
               <FooterLink href="/#calculator">Calculator</FooterLink>
-              <FooterLink href="/#testimonials">Testimonials</FooterLink>
               <FooterLink href="/#contact">Contact Us</FooterLink>
             </ul>
           </div>

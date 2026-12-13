@@ -120,7 +120,7 @@ describe("heading hierarchy", () => {
   it("gives the landing page exactly one h1 across every section", () => {
     // The hero owns the h1. Sections below it own their h2s, and the whole
     // landing page must still add up to a single h1.
-    const home = ["hero", "rabi", "plans", "trust", "testimonials", "faq", "contact-section", "cta-banner"];
+    const home = ["hero", "rabi", "plans", "trust", "faq", "contact-section", "cta-banner"];
     const h1s = home.reduce((n, name) => n + headings(markup(`src/components/home/${name}.tsx`)).filter((h) => h === 1).length, 0);
     expect(h1s).toBe(1);
 
@@ -209,12 +209,26 @@ describe("honest content", () => {
     }
   });
 
-  it("marks a written sample quote as an example", () => {
-    // A fabricated testimonial with a name and an initial avatar is the single
-    // most recognisable mark of a template site, and of a dishonest one.
-    const testimonials = read("src/components/home/testimonials.tsx");
-    expect(testimonials).toContain("Example");
-    expect(testimonials).not.toContain("Akosua");
+  it("ships no invented testimonial at all", () => {
+    /*
+     * This test used to require the word "Example" on the placeholder cards, on
+     * the reasoning that labelling a fabricated quote made it honest. It did
+     * not: the cards still had a star rating, an avatar and a first person
+     * paragraph, so they were read as members' words and the label read as
+     * lawyer text underneath. The placeholders are gone, and the section
+     * renders nothing unless Firestore holds an approved review.
+     */
+    const source = read("src/components/home/testimonials.tsx");
+    // Comments explain why the placeholders were removed, so only the markup and
+    // string literals are searched. Deleting the explanation to satisfy a grep
+    // would be the wrong fix.
+    const shipped = markup("src/components/home/testimonials.tsx");
+    expect(shipped).not.toContain("placeholderTestimonials");
+    expect(shipped).not.toContain("Example");
+    expect(shipped).not.toContain("A daily saver");
+    expect(shipped).not.toContain("A market trader");
+    // No reviews means no section, not a "coming soon" stand-in.
+    expect(source).toContain("testimonials.length === 0) return null");
   });
 
   it("answers who the member is paying, on the page itself", () => {
@@ -266,7 +280,7 @@ describe("paint before scroll", () => {
      * including the whole trust section description and the contact copy.
      * Motion is allowed to move things; it is not allowed to hide them.
      */
-    const sections = ["hero", "rabi", "plans", "trust", "testimonials", "faq", "contact-section", "cta-banner", "calculator"];
+    const sections = ["hero", "rabi", "plans", "trust", "faq", "contact-section", "cta-banner", "calculator"];
     for (const name of sections) {
       const source = markup(`src/components/home/${name}.tsx`);
       expect(source, name).not.toMatch(/initial=\{\{\s*opacity:\s*0/);
@@ -317,7 +331,7 @@ describe("paint before scroll", () => {
      * Class based transitions are unaffected and are the right tool here: they
      * live in the stylesheet, where the policy allows them.
      */
-    const sections = ["hero", "rabi", "plans", "trust", "testimonials", "faq", "contact-section", "cta-banner", "calculator"];
+    const sections = ["hero", "rabi", "plans", "trust", "faq", "contact-section", "cta-banner", "calculator"];
     for (const name of sections) {
       const source = markup(`src/components/home/${name}.tsx`);
       expect(source, name).not.toMatch(/initial=\{\{\s*(y|x|scale):/);

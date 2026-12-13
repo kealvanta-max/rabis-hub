@@ -20,11 +20,10 @@ export default function Navigation() {
     () => [
       { href: "/#plans", label: t.nav_plans },
       { href: "/#calculator", label: t.nav_calculator },
-      { href: "/#testimonials", label: t.nav_reviews },
       { href: "/guide", label: "Guide" },
       { href: "/#contact", label: t.nav_contact },
     ],
-    [t.nav_plans, t.nav_calculator, t.nav_reviews, t.nav_contact]
+    [t.nav_plans, t.nav_calculator, t.nav_contact]
   );
 
   /** Only real routes can be "current" — hash anchors are not pages. */
@@ -147,7 +146,6 @@ export default function Navigation() {
           <div className="px-4 py-4 space-y-1">
             <MobileLink href="/#plans" onClick={() => setMenuOpen(false)}>{t.nav_plans}</MobileLink>
             <MobileLink href="/#calculator" onClick={() => setMenuOpen(false)}>{t.nav_calculator}</MobileLink>
-            <MobileLink href="/#testimonials" onClick={() => setMenuOpen(false)}>{t.nav_reviews}</MobileLink>
             <MobileLink href="/guide" onClick={() => setMenuOpen(false)}>Guide</MobileLink>
             <MobileLink href="/#contact" onClick={() => setMenuOpen(false)}>{t.nav_contact}</MobileLink>
 

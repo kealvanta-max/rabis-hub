@@ -8,7 +8,6 @@ const ha = {
   // Navigation
   nav_plans: "Tsare-tsare",
   nav_calculator: "Na'ura mai ƙidaya",
-  nav_reviews: "Sharhi",
   nav_contact: "Tuntuɓe mu",
   nav_dashboard: "Allon ku",
   nav_admin: "Mai gudanarwa",
