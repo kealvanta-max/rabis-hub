@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { Home, LayoutDashboard, BookOpen, ShieldCheck, MessageCircle } from "lucide-react";
+import { Home, ShoppingBag, BookOpen, ShieldCheck, MessageCircle } from "lucide-react";
 import { useAuth } from "@/context/auth-context";
 import { cn } from "@/lib/utils";
 import { useWhatsAppChat } from "@/components/layout/whatsapp-chat-provider";
@@ -28,9 +28,19 @@ export default function FloatingTabBar() {
   if (ROUTES_WITHOUT_DOCK.some((route) => pathname?.startsWith(route))) return null;
 
   /*
-   * The owner has no member record, so the Hub tab is a dead end for her: it
+   * The owner has no member record, so the second tab is a dead end for her: it
    * either bounces to /admin or shows an empty shell. Admins get Admin in its
    * place instead, which is the only screen they came for.
+   *
+   * That second tab is "Plans", not "Hub", and it wears a shopping bag.
+   *
+   * Jakob's law: the bar is read in the first second a member spends on the site,
+   * and it has to look like every other phone app she uses. "Hub" is this
+   * product's internal word for the member area, not hers; the shape on the left
+   * was a dashboard panel, which in every other app means settings or analytics.
+   * A bag is the icon for "the things I can buy", and the thing on offer here is a
+   * plan. The route does not change, because she also lands there from every email
+   * and WhatsApp message Rabi has already sent.
    */
   const routes = [
     { href: "/", label: "Home", icon: Home, match: (p: string) => p === "/" },
@@ -39,8 +49,8 @@ export default function FloatingTabBar() {
       : [
           {
             href: user ? "/dashboard" : "/auth?mode=signin",
-            label: "Hub",
-            icon: LayoutDashboard,
+            label: "Plans",
+            icon: ShoppingBag,
             match: (p: string) => p.startsWith("/dashboard"),
           },
         ]),
@@ -88,16 +98,16 @@ export default function FloatingTabBar() {
             type="button"
             onClick={() => openChat(CHAT_MESSAGE)}
             aria-haspopup="dialog"
-            className="relative flex min-w-[58px] flex-col items-center gap-1 rounded-[20px] px-2 py-2 text-[10px] font-semibold text-gray-400 transition-colors hover:text-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
+            className="relative flex min-h-[56px] min-w-[64px] flex-col items-center justify-center gap-1 rounded-[20px] px-2 py-1.5 text-xs font-semibold text-emerald-50/80 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
           >
-            <span className="relative z-10 flex h-5 w-5 items-center justify-center">
-              <MessageCircle className="h-5 w-5" strokeWidth={1.9} />
+            <span className="relative z-10 flex h-6 w-6 items-center justify-center">
+              <MessageCircle className="h-6 w-6" strokeWidth={1.9} />
               {/*
                 The arrow is the whole point of this change: a bottom bar that
                 leaves the app has to say so before the tap, not after it.
               */}
               <svg
-                className="absolute -right-1.5 -top-1 h-2.5 w-2.5 text-emerald-300"
+                className="absolute -right-2 -top-1 h-3 w-3 text-emerald-300"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -144,8 +154,8 @@ function DockLink({
       href={item.href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex min-w-[58px] flex-col items-center gap-1 rounded-[20px] px-2 py-2 text-[10px] font-semibold",
-        active ? "text-emerald-300" : "text-gray-400 hover:text-gray-100"
+        "relative flex min-h-[56px] min-w-[64px] flex-col items-center justify-center gap-1 rounded-[20px] px-2 py-1.5 text-xs font-semibold",
+        active ? "text-emerald-300" : "text-emerald-50/80 hover:text-white"
       )}
     >
       {/* The travelling bubble: one shared layoutId so the highlight
@@ -162,8 +172,13 @@ function DockLink({
           className="lg-pill absolute inset-0 rounded-[20px] bg-emerald-400/15"
         />
       )}
+      {/*
+       * Six pixels larger than it was. The dock sits at the bottom of a phone
+       * held in one hand, and a 20 pixel glyph inside a 40 pixel row is the
+       * smallest target in the app for the tab used most often.
+       */}
       <Icon
-        className={cn("relative z-10 h-5 w-5", active && "scale-110")}
+        className={cn("relative z-10 h-6 w-6", active && "scale-110")}
         strokeWidth={active ? 2.4 : 1.9}
       />
       <span className="relative z-10 tracking-wide">{item.label}</span>

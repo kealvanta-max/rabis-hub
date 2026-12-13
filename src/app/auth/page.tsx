@@ -24,6 +24,10 @@ import ErrorBoundary from "@/components/ui/error-boundary";
 import ImageUpload from "@/components/ui/image-upload";
 import SelfieCapture, { type CaptureMode } from "@/components/ui/selfie-capture";
 import PlanPicker from "@/components/ui/plan-picker";
+import SignupProgress, { ChapterChecklist } from "@/components/auth/signup-progress";
+import SignupSuccess from "@/components/auth/signup-success";
+import { Skeleton } from "@/components/ui/skeleton";
+import { planFacts } from "@/lib/plan-facts";
 import type { DocVerdict } from "@/lib/kyc-verification";
 /*
  * FaceScan used to be a separate lazy chunk. On a phone that is holding a cached
@@ -60,15 +64,40 @@ export default function AuthPage() {
           hydration replaces the fallback.
         */}
         <h1 className="sr-only">Sign in or join Rabi&apos;s Saving Hub</h1>
-        <Suspense fallback={
-          <div className="flex flex-col items-center justify-center gap-4 py-20">
-            <svg className="animate-spin h-8 w-8 text-primary" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            <p role="status" className="text-sm text-gray-300">Loading the form...</p>
-          </div>
-        }>
+        <Suspense
+          fallback={
+            /*
+             * The shape of the form, not a spinner.
+             *
+             * A wheel turns for as long as the JavaScript takes to arrive, and it
+             * tells the member nothing about what is coming. Holding the layout
+             * costs the same and stops the page jumping when the real form
+             * replaces it, which is the difference between a slow page and a
+             * broken one.
+             */
+            <div className="w-full max-w-md" aria-hidden="true">
+              <div className="rounded-3xl border border-white/10 bg-white/[0.05] p-5 sm:p-8">
+                <Skeleton className="mx-auto h-7 w-56" />
+                <Skeleton className="mx-auto mt-3 h-3.5 w-40" />
+                <div className="mt-6 flex gap-1.5">
+                  <Skeleton className="h-1.5 flex-1" />
+                  <Skeleton className="h-1.5 flex-1" />
+                  <Skeleton className="h-1.5 flex-1" />
+                </div>
+                <div className="mt-6 space-y-3">
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                  <Skeleton className="h-12 w-full" />
+                </div>
+                <Skeleton className="mt-6 h-12 w-full" />
+              </div>
+              <p role="status" className="sr-only">
+                Loading the form.
+              </p>
+            </div>
+          }
+        >
           <AuthContent />
         </Suspense>
       </main>
@@ -82,17 +111,27 @@ function AuthContent() {
   const params = useSearchParams();
   const mode = params.get("mode") || "signup";
   const [isSignup, setIsSignup] = useState(mode === "signup");
-
+  /*
+   * Whether the member has just sent her application.
+   *
+   * It lives up here, not inside the form, because of what it stops: signing up
+   * creates a Firebase user, `useAuth` notices, and the "already signed in" effect
+   * below pushes to the dashboard. That redirect exists so a member who opens
+   * /auth with a live session is not asked to sign in again, and it fires on the
+   * exact tick that would otherwise reveal the success screen. So it is held
+   * here, where both of them can see it.
+   */
+  const [justSubmitted, setJustSubmitted] = useState(false);
 
   useEffect(() => {
     setIsSignup(mode === "signup");
   }, [mode]);
 
   useEffect(() => {
-    if (!loading && user) {
+    if (!loading && user && !justSubmitted) {
       router.push("/dashboard");
     }
-  }, [user, loading, router]);
+  }, [user, loading, router, justSubmitted]);
 
   if (loading) return null;
 
@@ -108,7 +147,10 @@ function AuthContent() {
         </div>
       )}
       {isSignup ? (
-        <SignupForm onSwitch={() => router.push("/auth?mode=signin")} />
+        <SignupForm
+          onSwitch={() => router.push("/auth?mode=signin")}
+          onSubmitted={() => setJustSubmitted(true)}
+        />
       ) : (
         <SigninForm onSwitch={() => router.push("/auth?mode=signup")} />
       )}
@@ -170,10 +212,10 @@ function SigninForm({ onSwitch }: { onSwitch: () => void }) {
   };
 
   return (
-    <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-8">
-      <div className="text-center mb-8">
-        <h2 className="font-display text-2xl text-white mb-2">Welcome Back</h2>
-        <p className="text-sm text-gray-400">Sign in to your account</p>
+    <div className="rounded-3xl border border-white/10 bg-white/[0.05] p-5 sm:p-8">
+      <div className="mb-8 text-center">
+        <h2 className="mb-2 font-display text-2xl text-white">Welcome back</h2>
+        <p className="text-sm text-emerald-50/85">Sign in to your account</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -186,21 +228,23 @@ function SigninForm({ onSwitch }: { onSwitch: () => void }) {
           type="button"
           onClick={handleReset}
           disabled={resetting}
-          className="w-full text-center text-xs text-gray-400 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
+          className="min-h-[44px] w-full cursor-pointer text-center text-sm text-emerald-50/80 transition-colors hover:text-emerald-300 disabled:opacity-50"
         >
           {resetting ? "Sending reset link…" : "Forgot your password?"}
         </button>
       </form>
 
-      <p className="text-center text-sm text-gray-400 mt-6">
+      <p className="mt-6 text-center text-sm text-emerald-50/80">
         Don&apos;t have an account?{" "}
-        <button onClick={onSwitch} className="text-primary hover:underline cursor-pointer">Create one</button>
+        <button onClick={onSwitch} className="cursor-pointer text-emerald-300 underline-offset-4 hover:underline">
+          Create one
+        </button>
       </p>
     </div>
   );
 }
 
-function SignupForm({ onSwitch }: { onSwitch: () => void }) {
+function SignupForm({ onSwitch, onSubmitted }: { onSwitch: () => void; onSubmitted: () => void }) {
   const router = useRouter();
   const params = useSearchParams();
   const { addToast } = useToastContext();
@@ -225,6 +269,12 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    */
   const showManualArea = manualEntryUnlocked && gpsStatus !== "success";
   const [step, setStep] = useState(1);
+  /*
+   * True once the server has accepted the application. The member is deliberately
+   * not redirected straight away: the success screen is the end of the flow, and
+   * a redirect that fires in the same tick never gets read.
+   */
+  const [submitted, setSubmitted] = useState(false);
   /*
    * Storage can fail for reasons that are nobody's fault on this phone: a
    * misconfigured key, a Cloudinary account over quota, a blocked network. A
@@ -339,12 +389,18 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    * hint under the field is specific rather than "invalid input".
    */
   const dobProblem = dateOfBirthProblem(form.dateOfBirth);
-  const canStep2 =
+  /*
+   * Two gates, because the two screens now ask two different questions.
+   *
+   * It used to be one: `canStep2` required the plan, so a member who filled in
+   * nine fields and could not find a plan she liked was held on the identity
+   * screen by a dead Continue button, with no sentence explaining why.
+   */
+  const identityReady =
     Boolean(
       form.firstName.trim() &&
         form.lastName.trim() &&
         form.phone.trim() &&
-        form.plan &&
         form.sex &&
         form.placeOfIssuance
     ) &&
@@ -368,7 +424,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
    * by hand and get one wrong, which then looked like fraud.
    */
   const canStep3 = Boolean(documentsReady || documentsDeferred);
-  const canStep4 = Boolean(form.faceScanVideo) || livenessMode === "manual_review";
+  const canScan = Boolean(form.faceScanVideo) || livenessMode === "manual_review";
   /*
    * The answer is not checked here any more: the server holds the hash and
    * verifies it. Locally we only require that something was typed, so the member
@@ -406,7 +462,23 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
     []
   );
 
-  const goToStep3 = useCallback(() => setStep(3), []);
+  /*
+   * Moving between steps is instant, and it now has to look instant.
+   *
+   * Each step used to arrive inside a fade, which is 300ms of watching a form
+   * appear when the member wanted the next field. A step change is local state,
+   * not a request, so on a phone it is already under one frame. The transition is
+   * gone; only the scroll reset is animated, and only for members who have not
+   * asked for less motion.
+   */
+  const goTo = useCallback((target: number) => {
+    setStep(target);
+    const still =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
+  }, []);
+
 
   const handleSubmit = async () => {
     /*
@@ -522,8 +594,17 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
        */
       void requestNewMemberAlert(undefined, { keepalive: true });
 
-      addToast("Account created! Your application is under review.", "success");
-      router.push("/dashboard");
+      /*
+       * No redirect, and no toast.
+       *
+       * This used to fire a toast and push to the dashboard in the same tick, so
+       * the one moment worth remembering went past at the speed of a page load
+       * and landed on a pending banner. The screen stays, and the member leaves
+       * when she has read it.
+       */
+      setSubmitted(true);
+      onSubmitted();
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       // Never leave a half-registered auth account behind: without a users doc
       // the dashboard would be permanently empty for that login.
@@ -546,32 +627,65 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
     }
   };
 
+  /*
+   * The success screen replaces the form, it does not sit on top of it.
+   *
+   * The member's account exists at this point, so every field behind this screen
+   * is finished work. Leaving it visible underneath would invite her to edit a
+   * name that has already been sent.
+   */
+  if (submitted) {
+    return (
+      <div className="rounded-3xl border border-emerald-400/25 bg-white/[0.05] p-6 sm:p-8">
+        <SignupSuccess
+          firstName={form.firstName.trim()}
+          planId={form.plan}
+          facts={planFacts(form.plan, customPlans)}
+          onContinue={() => router.push("/dashboard")}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-8">
-      <div className="text-center mb-6">
+    <div className="rounded-3xl border border-white/10 bg-white/[0.05] p-5 sm:p-8">
+      <div className="text-center mb-4">
         <h2
           ref={stepHeadingRef}
           tabIndex={-1}
           className="font-display text-2xl text-white mb-2 outline-none"
         >
-          Join Rabi&apos;s Saving Hub
+          {step === 6 ? "Check it, then send it" : "Join Rabi's Saving Hub"}
         </h2>
         {/*
-          The step number is the only cue that the page changed. Announcing it
-          politely means a reader hears "Step 3 of 5" and nothing else, rather
-          than the whole five step form being re-read.
+          The step number below is the only cue that the screen changed, and it is
+          announced politely: a reader hears "Step 3 of 5, your documents" rather
+          than the whole five screen form being re-read from the top.
         */}
-        <p className="text-sm text-gray-400" aria-live="polite">
-          Step {step} of 5
-        </p>
       </div>
 
-      {/* Progress */}
-      <div className="flex gap-1.5 mb-8">
-        {[1, 2, 3, 4, 5].map((s) => (
-          <div key={s} className={`h-1 flex-1 rounded-full transition-all ${s <= step ? "bg-primary" : "bg-gray-700"}`} />
-        ))}
-      </div>
+      {/*
+        Three named chapters over five screens.
+
+        The step number used to live in this header as "Step 3 of 5" beside five
+        unlabelled grey segments. It counted for the member but never told her
+        what the screen she was on wanted, or what was left after it.
+      */}
+      <SignupProgress step={step} />
+
+      {/*
+        Time to finish, on the screen where the form looks longest.
+      */}
+      {step === 1 && (
+        <p className="mb-4 text-xs leading-relaxed text-emerald-50/75">
+          About 5 minutes. Everything after this screen can be done with your phone camera.
+        </p>
+      )}
+
+      {/*
+        Where the plan she tapped on the landing page is restated, in words, above
+        the fields rather than inside them.
+      */}
 
       {/* STEP 1 — Legal identity */}
       {step === 1 && (
@@ -585,7 +699,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           */}
           <div className="flex items-start gap-2 rounded-2xl border border-primary/25 bg-primary/[0.06] p-3">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-            <p className="text-[11px] leading-relaxed text-gray-300">
+            <p className="text-xs leading-relaxed text-emerald-50/85">
               Write your name exactly as it is on your Ghana Card. We check it against the card you
               photograph next, so a small typo is fine. Rabi confirms anything that does not line up
               instead of turning you away.
@@ -698,21 +812,47 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             error={form.password.length > 0 && !passwordValid ? "Password must be at least 6 characters." : undefined}
             required
           />
+          <Button onClick={() => goTo(2)} disabled={!identityReady} className="w-full">
+            Continue
+          </Button>
+        </div>
+      )}
 
+      {/*
+        STEP 2: the plan, on its own screen.
+
+        It used to sit underneath the name, date of birth, sex, region, email,
+        phone and password fields, on the same scroll. That mixed two unrelated
+        jobs: proving who you are, and choosing what you will pay. A member who
+        had just typed nine fields met a grid of amounts with the caret still in
+        her password box, and the honest reaction to that is to leave.
+
+        The plan now has a screen. She usually arrives holding one, so it opens
+        already answered, already scrolled to her card, one tap from moving on.
+      */}
+      {step === 2 && (
+        <div className="space-y-4">
           <PlanPicker
             value={form.plan}
             onChange={(planId) => update("plan", planId)}
             customPlans={customPlans}
           />
 
-          <Button onClick={() => setStep(2)} disabled={!canStep2} className="w-full">
-            Continue
-          </Button>
+          <div className="flex gap-3">
+            <Button variant="secondary" onClick={() => goTo(1)} className="flex-1">
+              Back
+            </Button>
+            {/* Disabled until a plan exists, because everything after this point
+                is priced from it. The button says why it is waiting. */}
+            <Button onClick={() => goTo(3)} disabled={!form.plan} className="flex-[1.4]">
+              {form.plan ? "Continue with this plan" : "Pick a plan first"}
+            </Button>
+          </div>
         </div>
       )}
 
-      {/* STEP 2 — Documents */}
-      {step === 2 && (
+      {/* STEP 3 — Documents */}
+      {step === 3 && (
         <div className="space-y-5">
           {/*
             One note, not three.
@@ -731,7 +871,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           */}
           <div className="flex items-start gap-2.5 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
-            <p className="text-[11px] leading-relaxed text-gray-400">
+            <p className="text-xs leading-relaxed text-emerald-50/85">
               Nothing to type here. We read your card number from the back of the card and check it
               against your name and date of birth. That check runs on our own servers and your photos
               are never sent to an AI provider. Rabi then reviews every application herself, usually
@@ -814,7 +954,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           )}
 
           <div className="glass-soft rounded-2xl p-4">
-            <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-gray-400">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-emerald-50/80">
               Document status
             </p>
             <div className="divide-y divide-white/5">
@@ -824,19 +964,19 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                 ["Selfie", docVerdicts.selfie, Boolean(form.passportPhoto)],
               ] as const).map(([label, verdict, uploaded]) => (
                 <div key={label} className="flex items-center justify-between py-1.5">
-                  <span className="text-xs text-gray-400">{label}</span>
+                  <span className="text-sm text-emerald-50/85">{label}</span>
                   {!uploaded ? (
-                    <span className="text-[11px] text-gray-400">Not uploaded</span>
+                    <span className="text-xs text-emerald-50/80">Not uploaded</span>
                   ) : verdict?.status === "verified" ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-300">
                       <Check className="h-3 w-3" /> Verified
                     </span>
                   ) : verdict?.status === "rejected" ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-300">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-300">
                       <TriangleAlert className="h-3 w-3" /> Rejected
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
                       <TriangleAlert className="h-3 w-3" /> Admin review
                     </span>
                   )}
@@ -846,22 +986,22 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           </div>
 
           <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setStep(1)} className="flex-1">
+            <Button variant="secondary" onClick={() => goTo(2)} className="flex-1">
               Back
             </Button>
-            <Button onClick={goToStep3} disabled={!canStep3} className="flex-1">
+            <Button onClick={() => goTo(4)} disabled={!canStep3} className="flex-1">
               Continue
             </Button>
           </div>
         </div>
       )}
 
-      {/* STEP 3 — Liveness Face Scan */}
-      {step === 3 && (
+      {/* STEP 4 — Liveness Face Scan */}
+      {step === 4 && (
         <div className="space-y-5">
           <div className="text-center">
             <h2 className="font-display text-lg text-white">Optional face scan</h2>
-            <p className="mx-auto mt-1 max-w-xs text-xs leading-relaxed text-gray-400">
+            <p className="mx-auto mt-1 max-w-xs text-sm leading-relaxed text-emerald-50/85">
               This may help Rabi review your application. Browser face checks are not certified liveness or proof of identity; your application stays pending for human review.
             </p>
           </div>
@@ -879,7 +1019,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             fallback={(error, reset) => (
               <div className="glass-soft space-y-3 rounded-2xl p-5 text-center">
                 <p className="text-sm font-semibold text-white">The camera check could not open on this phone</p>
-                <p className="text-[11px] leading-relaxed text-gray-400">
+                <p className="text-xs leading-relaxed text-emerald-50/85">
                   Your documents are safe and nothing is lost. Try again, or let Rabi verify you manually on
                   WhatsApp and finish the rest of the signup right now.
                 </p>
@@ -898,7 +1038,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                     Continue with manual review
                   </Button>
                 </div>
-                <p className="break-words text-[10px] leading-relaxed text-gray-400">
+                <p className="break-words text-xs leading-relaxed text-emerald-50/75">
                   Reason: {error?.message || error?.name || "unknown"}. Send this line to Rabi if it keeps happening.
                 </p>
               </div>
@@ -922,18 +1062,18 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           )}
 
           <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setStep(2)} className="flex-1">
+            <Button variant="secondary" onClick={() => goTo(3)} className="flex-1">
               Back
             </Button>
-            <Button onClick={() => setStep(4)} disabled={!canStep4} className="flex-1">
+            <Button onClick={() => goTo(5)} disabled={!canScan} className="flex-1">
               Continue
             </Button>
           </div>
         </div>
       )}
 
-      {/* STEP 4 — Location. Never a gate, but never a free text box either. */}
-      {step === 4 && (
+      {/* STEP 5 — Location. Never a gate, but never a free text box either. */}
+      {step === 5 && (
         <div className="space-y-5">
           <div className="text-center py-6">
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
@@ -953,7 +1093,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
             {gpsStatus === "idle" && (
               <div className="space-y-3">
                 <Button onClick={requestLocation} className="w-full">Detect My Location</Button>
-                <p className="text-xs text-gray-400">
+                <p className="text-sm text-emerald-50/85">
                   This asks your phone for a GPS pin. It never types an address for you.
                 </p>
               </div>
@@ -989,7 +1129,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                   </span>
                 </div>
                 <p className="text-sm text-gray-200">{gpsData.address}</p>
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="mt-1 text-xs text-emerald-50/80">
                   Accurate to about {gpsData.accuracy} m, from {gpsData.source === "gps" ? "GPS" : "your network"}
                 </p>
                 {gpsData.suspicious && (
@@ -1031,7 +1171,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
 
             {/* The attempt meter is always visible, so nobody wonders when the box appears. */}
             <div className="mt-5" aria-hidden={gpsStatus === "success" ? true : undefined}>
-              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.14em] text-gray-400">
+              <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-[0.14em] text-emerald-50/80">
                 <span>Location attempts</span>
                 <span>{Math.min(gpsAttempts, attemptLimit)} of {attemptLimit}</span>
               </div>
@@ -1049,7 +1189,7 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                   />
                 ))}
               </div>
-              <p className="mt-1.5 text-[11px] text-gray-400" role="status" aria-live="polite">
+              <p className="mt-1.5 text-xs text-emerald-50/80" role="status" aria-live="polite">
                 {gpsStatus === "success"
                   ? "Location confirmed by this device."
                   : showManualArea
@@ -1078,34 +1218,60 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
                 autoComplete="address-level2"
                 className="w-full rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-white placeholder:text-gray-400 focus:border-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
               />
-              <p className="mt-2 text-xs text-gray-400">
+              <p className="mt-2 text-xs text-emerald-50/80">
                 Rabi reads this herself, so spell it the way a neighbour would say it. It is recorded as typed by you, not as a GPS pin.
               </p>
             </div>
           ) : null}
 
           <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setStep(3)} className="flex-1">Back</Button>
-            <Button onClick={() => setStep(5)} className="flex-1">Continue</Button>
+            <Button variant="secondary" onClick={() => goTo(4)} className="flex-1">Back</Button>
+            <Button onClick={() => goTo(6)} className="flex-1">Continue</Button>
           </div>
         </div>
       )}
 
-      {/* STEP 5 — Confirmation */}
-      {step === 5 && (
+      {/* STEP 6 — Confirmation */}
+      {step === 6 && (
         <div className="space-y-5">
-          <div className="bg-white/[0.03] rounded-xl p-4 space-y-2 text-sm">
-            <p className="text-gray-400">Name: <span className="text-white">{form.firstName} {form.lastName}</span></p>
-            <p className="text-gray-400">Email: <span className="text-white">{form.email}</span></p>
-            <p className="text-gray-400">Phone: <span className="text-white">{form.phone}</span></p>
-            <p className="text-gray-400">Plan: <span className="text-white">{getPlanLabel(form.plan, customPlans)}</span></p>
-            <p className="text-gray-400">Location: <span className="text-white">{gpsData?.address || form.location || "To be confirmed"}</span></p>
-            <p className="text-gray-400">Documents: <span className="text-emerald-400">3 uploaded + Verified Face Scan</span></p>
+          {/*
+            What she actually finished, before the summary of what she typed.
+
+            Three named chapters with ticks is the goal-gradient payoff: the end
+            of a forty question form should look like a finished list, not like
+            another card of small grey labels.
+          */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.14em] text-emerald-300">
+              Your progress
+            </p>
+            <ChapterChecklist step={step} />
           </div>
 
+          <dl className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm">
+            {[
+              ["Name", `${form.firstName} ${form.lastName}`.trim()],
+              ["Email", form.email],
+              ["Phone", form.phone],
+              ["Plan", getPlanLabel(form.plan, customPlans)],
+              ["Location", gpsData?.address || form.location || "To be confirmed"],
+            ].map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-4">
+                <dt className="text-emerald-50/75">{label}</dt>
+                <dd className="text-right font-medium text-white">{value}</dd>
+              </div>
+            ))}
+            <div className="flex items-baseline justify-between gap-4 border-t border-white/10 pt-2">
+              <dt className="text-emerald-50/75">Documents</dt>
+              <dd className="text-right font-medium text-emerald-300">3 sent for review</dd>
+            </div>
+          </dl>
+
           <div className="bg-[#051A10]/60 border border-[#065F46] rounded-xl p-5 mt-4">
-            <h3 className="text-white font-bold mb-2">Human Verification</h3>
-            <p className="text-gray-400 text-sm mb-3">For security, please solve this quick math problem.</p>
+            <h3 className="text-white font-bold mb-2">One quick check</h3>
+            <p className="mb-3 text-sm text-emerald-50/85">
+              This stops automated signups. Answer the sum to send your application.
+            </p>
             <div className="flex items-center gap-3">
               <span className="text-xl font-bold font-display text-primary">{captchaQuestion || "…"} = </span>
               <input
@@ -1144,22 +1310,24 @@ function SignupForm({ onSwitch }: { onSwitch: () => void }) {
           </label>
 
           <div className="flex gap-3 pt-2">
-            <Button variant="secondary" onClick={() => setStep(4)} className="flex-1">Back</Button>
+            <Button variant="secondary" onClick={() => goTo(4)} className="flex-1">Back</Button>
             <Button
               onClick={handleSubmit}
               loading={loading}
               disabled={!isFirebaseConfigured}
-              className="flex-1"
+              className="flex-[1.4]"
             >
-              Create Account
+              Send to Rabi
             </Button>
           </div>
         </div>
       )}
 
-      <p className="text-center text-sm text-gray-400 mt-6">
+      <p className="mt-6 text-center text-sm text-emerald-50/80">
         Already have an account?{" "}
-        <button onClick={onSwitch} className="text-primary hover:underline cursor-pointer">Sign in</button>
+        <button onClick={onSwitch} className="cursor-pointer text-emerald-300 underline-offset-4 hover:underline">
+          Sign in
+        </button>
       </p>
     </div>
   );

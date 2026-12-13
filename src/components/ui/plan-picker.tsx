@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Sparkles, Users, TrendingUp } from "lucide-react";
+import { Check, Sparkles, Users } from "lucide-react";
 import { plans, achieverTiers, getPlanLabel, type CustomPlan } from "@/lib/plans-data";
 import { achieverMath, cedis, standardPlanMath } from "@/lib/plan-math";
 import { cn } from "@/lib/utils";
@@ -210,9 +210,9 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
 
   return (
     <div className="space-y-4">
-      <div className="flex items-baseline justify-between">
-        <span className="block text-sm font-medium text-gray-300">Choose a plan</span>
-        <span className="text-[11px] uppercase tracking-[0.14em] text-gray-400">Step 1 of 2</span>
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="block text-base font-semibold text-white">Choose a plan</h3>
+        <span className="text-xs uppercase tracking-[0.14em] text-emerald-100/70">Step 1 of 3</span>
       </div>
 
       {/*
@@ -235,7 +235,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
             <Check className="h-3 w-3" strokeWidth={3.5} />
           </span>
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-300/90">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-300">
               Your selected plan
             </p>
             {/*
@@ -251,7 +251,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
                 ({selectedCard.category.label})
               </span>
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-emerald-100/70">
+            <p className="mt-1 text-xs leading-relaxed text-emerald-50/85">
               {cedis(selectedCard.card.payout)} payout
               {selectedCard.card.totalPaid > 0 && (
                 <> · {cedis(selectedCard.card.totalPaid)} paid in total, {cedis(selectedCard.card.fee)} round fee</>
@@ -268,7 +268,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
             aria-hidden="true"
             className="mt-0.5 h-5 w-5 shrink-0 rounded-full border border-dashed border-white/30"
           />
-          <p className="text-xs leading-relaxed text-gray-400">
+          <p className="text-sm leading-relaxed text-emerald-50/85">
             No plan chosen yet. Pick one below and it will stay selected.
           </p>
         </div>
@@ -289,10 +289,10 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
               onClick={() => setTappedKey(category.key)}
               aria-pressed={isActive}
               className={cn(
-                "relative shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70",
+                "relative flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70",
                 isActive
-                  ? "glass-emerald text-emerald-100"
-                  : "border border-white/10 bg-white/[0.04] text-gray-400 hover:text-gray-200"
+                  ? "glass-emerald text-white"
+                  : "border border-white/15 bg-white/[0.04] text-emerald-50/80 hover:text-white"
               )}
             >
               {category.label}
@@ -307,7 +307,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
         })}
       </div>
 
-      <p className="text-xs leading-relaxed text-gray-400">{active.hint}</p>
+      <p className="text-sm leading-relaxed text-emerald-50/85">{active.hint}</p>
 
       {/* Plan cards */}
       <div className="grid grid-cols-2 gap-2.5">
@@ -321,7 +321,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
               onClick={() => onChange(card.id)}
               aria-pressed={isSelected}
               className={cn(
-                "group relative overflow-hidden rounded-2xl p-3.5 text-left transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#04120B]",
+                "group relative flex min-h-[112px] flex-col justify-between overflow-hidden rounded-2xl p-3.5 text-left transition-colors duration-150 active:border-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#04120B]",
                 isSelected
                   ? /*
                      * The selected state has to be unmistakable at a glance on a
@@ -329,47 +329,47 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
                      * 60%-opacity hairline, a lifted scale, and a filled badge.
                      */
                     "glass-emerald scale-[1.02] ring-2 ring-emerald-300 shadow-[0_0_0_3px_rgba(52,211,153,0.18),0_10px_30px_-12px_rgba(16,185,129,0.65)]"
-                  : "border border-white/10 bg-white/[0.035] hover:border-emerald-400/40 hover:bg-white/[0.06]"
+                  : "border border-white/10 bg-white/[0.045] hover:border-emerald-400/40 hover:bg-white/[0.07]"
               )}
             >
-              <div className="flex items-start justify-between">
-                <div>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
                   <p className="font-display text-xl leading-none text-white">{cedis(card.amount)}</p>
-                  <p className="mt-1 text-[11px] font-medium text-gray-400">/ {card.cadence}</p>
+                  <p className="mt-1 text-xs font-medium text-emerald-50/75">/ {card.cadence}</p>
                 </div>
                 <span
                   className={cn(
-                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-all",
+                    "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors",
                     isSelected
                       ? "border-emerald-300 bg-emerald-400 text-[#02160C]"
                       : "border-white/25 text-transparent group-hover:border-emerald-300/60"
                   )}
                 >
-                  <Check className="h-3 w-3" strokeWidth={3} />
+                  <Check className="h-3.5 w-3.5" strokeWidth={3} />
                 </span>
-              </div>
-
-              <div className="mt-3 flex items-center gap-1.5 text-emerald-300">
-                <TrendingUp className="h-3.5 w-3.5" />
-                <span className="text-sm font-bold">{cedis(card.payout)}</span>
               </div>
 
               {/*
                 These two labels used to sit on one line as "payout ... 15 slots",
                 which read as a single sentence. They are independent facts now:
-                what she receives, and how many people are in the round.
+                what she receives, and how many people are in the round. The label
+                comes before the figure, and the figure is no longer 10 pixel grey
+                on near black.
               */}
-              <p className="mt-0.5 text-[10px] text-gray-400">you receive</p>
+              <div className="mt-3">
+                <p className="text-xs text-emerald-50/75">you receive</p>
+                <p className="font-display text-lg leading-none text-emerald-300">{cedis(card.payout)}</p>
+              </div>
 
-              <div className="mt-2 flex items-center justify-between text-[10px] text-gray-400">
+              <div className="mt-2 flex items-center justify-between text-xs text-emerald-50/70">
                 {card.slots ? (
                   <span className="inline-flex items-center gap-1">
-                    <Users className="h-3 w-3" />
+                    <Users className="h-3 w-3" aria-hidden="true" />
                     {card.slots} members
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1">
-                    <Sparkles className="h-3 w-3" />
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
                     one cycle
                   </span>
                 )}
@@ -388,8 +388,8 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
         className={cn(
           "rounded-2xl border px-4 py-3 text-xs transition-colors",
           selectedCard
-            ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-100"
-            : "border-white/10 bg-white/[0.03] text-gray-400"
+            ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-50"
+            : "border-white/10 bg-white/[0.03] text-emerald-50/80"
         )}
       >
         {selectedCard ? (
@@ -400,7 +400,7 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
             <strong className="font-semibold">{cedis(selectedCard.card.payout)}</strong> when your turn
             comes.
             {selectedCard.card.totalPaid > 0 && (
-              <span className="mt-1 block text-[11px] text-gray-400">
+              <span className="mt-1 block text-xs text-emerald-50/75">
                 {cedis(selectedCard.card.totalPaid)} paid in total, {cedis(selectedCard.card.fee)} round
                 fee.
               </span>
