@@ -984,6 +984,12 @@ select optgroup {
  */
 .nav-glass {
   /*
+   * A header is `position: fixed`, which creates its own stacking context but
+   * not its own backdrop root, so `backdrop-filter` here blurs the page behind
+   * the header and not the header itself. That is only true while an ancestor
+   * does not set `filter`, `transform` or `opacity` below 1; the root layout
+   * keeps those off the wrapper chain for exactly this reason.
+   *
    * `.lg-surface` draws its own top and bottom borders, and both of them are
    * one pixel of layout that appears and disappears as the page scrolls: the
    * header, and every link inside it, hops by two pixels the first time the

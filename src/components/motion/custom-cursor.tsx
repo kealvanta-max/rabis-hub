@@ -69,7 +69,16 @@ export default function CustomCursor() {
     let ringX = -100;
     let ringY = -100;
     let over = false;
-    let texting = false;
+    /*
+     * Starts hidden and is flipped by the first pointer move.
+     *
+     * The visibility rule is "hidden over a text field, shown everywhere else",
+     * and the first version only wrote it when the *value changed*, so the
+     * initial state (hidden) matched the first computed state (not over a text
+     * field, therefore false) and the cursor never appeared at all. Comparing
+     * against the current DOM state instead of a sibling flag is what fixes it.
+     */
+    let hiding = true;
     let seen = false;
 
     const show = (visible: boolean) => {
@@ -94,11 +103,9 @@ export default function CustomCursor() {
       const isText = Boolean(el?.closest?.(TEXTY));
       const isOver = !isText && Boolean(el?.closest?.(INTERACTIVE));
 
-      if (isText !== texting) {
-        texting = isText;
-        show(!texting);
-      } else if (!seen) {
-        show(true);
+      if (isText !== hiding) {
+        hiding = isText;
+        show(!hiding);
       }
       if (isOver !== over) {
         over = isOver;
@@ -112,6 +119,7 @@ export default function CustomCursor() {
       // Leaving the window, not leaving an element.
       if (event.relatedTarget) return;
       seen = false;
+      hiding = true;
       show(false);
     };
 

@@ -136,6 +136,12 @@ export function HoverFeedback({
   const shared = {
     ref: (node: HTMLElement | null) => {
       host.current = node;
+      // Seed the sheen at the centre so the first paint has a defined value
+      // rather than relying on the CSS fallback after a pointer move lands.
+      if (node) {
+        node.style.setProperty("--sheen-x", "50%");
+        node.style.setProperty("--sheen-y", "50%");
+      }
     },
     onPointerMove: move,
     "data-hover": fine ? "sheen" : "static",

@@ -346,6 +346,25 @@ describe("custom cursor", () => {
     expect(block).toContain("pointer-events: none");
   });
 
+  it("shows itself on the very first pointer move", () => {
+    /*
+     * This was a real bug, and it is the reason this test exists. Visibility was
+     * written only when the "am I over a text field" flag *changed*, and the flag
+     * started `false` while the element started hidden: the first move over
+     * ordinary page content computed `false`, matched the flag, wrote nothing,
+     * and the cursor stayed invisible for the whole visit.
+     *
+     * The fix is that the flag now mirrors the DOM state (`hiding = true`
+     * initially, matching `data-hidden="true"` in the markup), so the first
+     * non-text target always differs and always writes.
+     */
+    const cursor = code(`${MOTION}/custom-cursor.tsx`);
+    expect(cursor).toMatch(/let hiding = true;/);
+    expect(cursor).toMatch(/if \(isText !== hiding\) \{/);
+    // And it starts hidden in the markup, matching that flag.
+    expect(cursor.match(/data-hidden="true"/g)?.length).toBe(2);
+  });
+
   it("stops its frame loop when the ring has caught up", () => {
     const cursor = code(`${MOTION}/custom-cursor.tsx`);
     expect(cursor).toMatch(/raf = settled \? 0 : window\.requestAnimationFrame\(tick\)/);
