@@ -29,8 +29,19 @@ export default function Navigation() {
   /** Only real routes can be "current" — hash anchors are not pages. */
   const activeHref = primaryItems.some((item) => item.href === pathname) ? pathname ?? undefined : undefined;
 
+  /*
+   * The glass panel and its hairline only exist once there is content behind
+   * the header. Twenty pixels is the point where the hero's own copy starts to
+   * pass under the wordmark, and below that the header is transparent.
+   *
+   * The value is mirrored onto a `data-scrolled` attribute as well as into a
+   * class, because the hairline is a pseudo element that CSS has to be able to
+   * address without a second state class. One read of `scrollY` per scroll
+   * event, no layout thrash, and the listener is passive.
+   */
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20);
+    onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
@@ -49,7 +60,8 @@ export default function Navigation() {
      * exactly one navigation landmark on the page.
      */
     <header
-      className={`fixed top-0 left-0 right-0 z-[9000] transition-[background-color,box-shadow] duration-500 ${
+      data-scrolled={scrolled ? "true" : "false"}
+      className={`fixed top-0 left-0 right-0 z-[9000] nav-glass ${
         scrolled ? "lg-surface" : "bg-transparent"
       }`}
     >
@@ -108,7 +120,13 @@ export default function Navigation() {
                 </Link>
                 <Link
                   href="/auth?mode=signup"
-                  className="ml-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-gradient-to-r from-primary to-gold-accent text-navy-dark hover:brightness-110 transition-all shadow-lg shadow-primary/20"
+                  /*
+                   * The most-pressed control on the site, so it gets the full
+                   * hover language: a two percent lift, a brighter gold, and the
+                   * emerald halo. `hover-glow` scales to 1.03 and stops there,
+                   * because at 5 percent the label resamples and the text blurs.
+                   */
+                  className="hover-glow ml-2 inline-flex min-h-[44px] items-center rounded-xl bg-gradient-to-r from-primary to-gold-accent px-5 text-sm font-semibold text-navy-dark shadow-lg shadow-primary/20 transition-[filter,box-shadow,transform] hover:brightness-110"
                 >
                   {t.nav_join}
                 </Link>

@@ -5,6 +5,8 @@ import Image from "next/image";
 import { BackgroundBeams } from "@/components/ui/background-beams";
 import { Spotlight } from "@/components/ui/spotlight";
 import { ShimmerButton } from "@/components/ui/shimmer-button";
+import PointerSpotlight from "@/components/motion/spotlight";
+import { MagneticPull } from "@/components/motion/interactions";
 import { useTranslation } from "@/context/i18n-context";
 import { useEffect, useState } from "react";
 import { LottiePlayer } from "@/components/ui/lottie-player";
@@ -72,6 +74,12 @@ export default function HeroSection() {
     <section className="relative min-h-[100svh] flex items-center overflow-hidden pt-20 bg-shader-gradient hero-dots">
       <BackgroundBeams />
       <Spotlight className="-top-40 left-0 md:left-20 md:-top-20" fill="white" />
+      {/*
+        The pointer glow sits under the copy and over the dot grid, so the grid
+        is lit rather than covered. It renders nothing at all without a fine
+        pointer, so a phone never pays for the layer.
+      */}
+      <PointerSpotlight />
 
       <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-8 h-full min-h-[70vh]">
@@ -103,12 +111,47 @@ export default function HeroSection() {
             </p>
 
             <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 justify-center lg:justify-start w-full sm:w-auto">
-              <Link href="/auth?mode=signup" prefetch={false} className="w-full sm:w-auto">
-                <ShimmerButton className="shadow-[0_0_40px_-10px_rgba(250,204,21,0.4)] w-full sm:w-auto">
-                  <span className="whitespace-normal text-center text-sm md:text-base font-bold leading-none tracking-tighter text-white">
-                    {t.hero_cta}
-                  </span>
-                </ShimmerButton>
+              {/*
+                The one magnetic control on the page. It is the primary action,
+                it is the widest target in the hero, and it is the only thing a
+                first-time visitor is asked to do: exactly the case where a small
+                pull towards the pointer reads as an invitation. The secondary
+                link stays perfectly still, so the pair still has one leader.
+
+                It stays a `<Link>`, and the magnetic layer sits inside it, so
+                the anchor keeps its prefetch behaviour, its middle-click and its
+                "open in new tab". A button that calls `router.push` quietly
+                loses all three.
+
+                The offset is applied to the padding box rather than the link, so
+                the click target never moves away from the pointer that is
+                aiming at it.
+              */}
+              <Link
+                href="/auth?mode=signup"
+                prefetch={false}
+                /* `inline-block`, not `block`: as a block it stretches to the
+                   full column width on a desktop and its focus ring draws a
+                   rounded rectangle around empty space on both sides. */
+                className="group relative inline-block w-full rounded-full sm:w-auto
+                           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300
+                           focus-visible:ring-offset-4 focus-visible:ring-offset-[#020C06]"
+              >
+                <MagneticPull className="w-full sm:w-auto">
+                  {/*
+                    Rendered as a span, not a button: a button inside an anchor
+                    is invalid HTML and gives a screen reader two controls for
+                    one action. The anchor carries the name and the focus ring.
+                  */}
+                  <ShimmerButton
+                    asChildOfLink
+                    className="pointer-events-none shadow-[0_0_40px_-10px_rgba(250,204,21,0.4)] w-full sm:w-auto"
+                  >
+                    <span className="whitespace-normal text-center text-sm md:text-base font-bold leading-none tracking-tighter text-white">
+                      {t.hero_cta}
+                    </span>
+                  </ShimmerButton>
+                </MagneticPull>
               </Link>
 
               <Link

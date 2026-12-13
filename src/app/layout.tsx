@@ -22,6 +22,15 @@ import { SmoothScroll } from "@/components/providers/smooth-scroll";
 import { ReducedMotionProvider } from "@/components/providers/reduced-motion";
 import AnalyticsProvider from "@/components/providers/analytics-provider";
 import CookieConsent from "@/components/layout/cookie-consent";
+/*
+ * Two decorations, mounted once at the root because they belong to the document
+ * rather than to a page: the cursor replacement and the way back up.
+ *
+ * Both are dynamically imported with `ssr: false`, so neither is in any route's
+ * first load. They mount after hydration, which is the earliest either could do
+ * anything anyway.
+ */
+import MotionDecorations from "@/components/motion/decorations";
 import "./globals.css";
 
 /*
@@ -185,6 +194,12 @@ export default async function RootLayout({
                   <FloatingTabBar />
                 </WhatsAppChatProvider>
                 <CookieConsent />
+                {/*
+                  Inside the reduced-motion provider so `MotionConfig` covers
+                  the exit animation, and inside `SmoothScroll` so the button can
+                  hand the scroll to Lenis rather than fight it.
+                */}
+                <MotionDecorations />
               </ToastProvider>
             </AuthProvider>
           </I18nProvider>

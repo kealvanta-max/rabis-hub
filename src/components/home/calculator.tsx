@@ -68,7 +68,7 @@ export default function CalculatorSection() {
   const math = selected.math;
 
   return (
-    <section id="calculator" className="relative overflow-hidden bg-navy-dark py-24">
+    <section id="calculator" className="relative scroll-mt-24 overflow-hidden bg-navy-dark py-24">
       <div className="pointer-events-none absolute left-1/2 top-1/2 h-[600px] w-[600px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/10 blur-[100px]" />
 
       <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

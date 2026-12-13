@@ -856,3 +856,284 @@ select optgroup {
     stroke-dashoffset: 0;
   }
 }
+
+/* ==========================================================================
+   MOTION
+   Everything in this block is decoration, and every one of it is optional.
+   Three rules hold the whole section together:
+
+     - Nothing here hides content. The surfaces it decorates have to read as
+       complete with this block deleted, because a style attribute cannot be
+       used to reveal them (the policy is `style-src-attr 'none'`).
+     - Position comes from JavaScript through the CSSOM as two custom
+       properties, `--cursor-x` / `--cursor-y` and `--spot-x` / `--spot-y`.
+       A `style` attribute would be dropped in production.
+     - Every transition is on `transform`, `opacity`, or `background-color`,
+       so the compositor does the work and no frame is spent on layout.
+   ========================================================================== */
+
+/* --- 1. Pointer spotlight (hero) ---------------------------------------- */
+
+.spotlight-glow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40rem;
+  height: 40rem;
+  margin-left: -20rem;
+  margin-top: -20rem;
+  border-radius: 9999px;
+  pointer-events: none;
+  transform: translate3d(var(--spot-x, 50%), var(--spot-y, 50%), 0);
+  background: radial-gradient(
+    circle at center,
+    rgba(16, 185, 129, 0.22) 0%,
+    rgba(16, 185, 129, 0.1) 32%,
+    rgba(16, 185, 129, 0.03) 52%,
+    rgba(16, 185, 129, 0) 70%
+  );
+  /* Fading the layer in once, rather than per move, keeps the gradient cheap. */
+  transition: opacity 400ms ease-out;
+  will-change: transform;
+}
+
+/* JavaScript writes `--spot-on: 1` on the first real pointer move. Until then
+   the layer is invisible, so the hero never paints a glow parked in a corner. */
+.spotlight-glow {
+  opacity: var(--spot-on, 0);
+}
+
+/* --- 2. Custom cursor ---------------------------------------------------- */
+
+.cursor-dot,
+.cursor-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 99999;
+  pointer-events: none;
+  border-radius: 9999px;
+  transform: translate3d(calc(var(--cursor-x, -100px) - 50%), calc(var(--cursor-y, -100px) - 50%), 0);
+  will-change: transform;
+  opacity: 0;
+}
+
+.cursor-dot {
+  width: 6px;
+  height: 6px;
+  background: #d1fae5;
+}
+
+.cursor-ring {
+  width: 30px;
+  height: 30px;
+  border: 1.5px solid rgba(209, 250, 229, 0.45);
+  background: rgba(16, 185, 129, 0.04);
+  transition:
+    width 180ms ease-out,
+    height 180ms ease-out,
+    border-color 180ms ease-out,
+    background-color 180ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.cursor-dot[data-hidden="false"],
+.cursor-ring[data-hidden="false"] {
+  opacity: 1;
+}
+
+/* Over a clickable: the ring grows and goes brand green. Width and height are
+   transitioned rather than scaled, because a scaled 1.5px border blurs. */
+.cursor-ring[data-over="true"] {
+  width: 46px;
+  height: 46px;
+  border-color: rgba(16, 185, 129, 0.85);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+/*
+ * Only suppress the native pointer once the replacement is definitely running:
+ * the component sets `data-custom-cursor="on"` on <html> after mount. If a
+ * script fails, the attribute is absent and the page keeps its normal cursor.
+ */
+[data-custom-cursor="on"] a,
+[data-custom-cursor="on"] button,
+[data-custom-cursor="on"] [role="button"],
+[data-custom-cursor="on"] summary {
+  cursor: none;
+}
+
+@media (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .cursor-dot,
+  .cursor-ring {
+    display: none;
+  }
+}
+
+/* --- 3. Sticky glass navigation ----------------------------------------- */
+
+/*
+ * `.nav-glass` is applied only after the first scroll, so the top of the page
+ * stays completely transparent: the hero runs under the header and a border
+ * there would cut the composition in half.
+ *
+ * The border lives on a pseudo element that fades in with `opacity`. Animating
+ * `border-color` from transparent would work too, but a transparent border
+ * still takes a pixel of the layout, which shifts the links by one pixel the
+ * first time you scroll. This does not.
+ */
+.nav-glass {
+  /*
+   * `.lg-surface` draws its own top and bottom borders, and both of them are
+   * one pixel of layout that appears and disappears as the page scrolls: the
+   * header, and every link inside it, hops by two pixels the first time the
+   * member scrolls. The top border is invisible at the top of the viewport and
+   * the bottom one is replaced by the hairline below, which is absolutely
+   * positioned and therefore costs no layout at all.
+   */
+  border-top-width: 0;
+  border-bottom-width: 0;
+  transition: background-color 400ms ease-out, box-shadow 400ms ease-out;
+}
+
+.nav-glass::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    rgba(16, 185, 129, 0) 0%,
+    rgba(16, 185, 129, 0.35) 22%,
+    rgba(16, 185, 129, 0.35) 78%,
+    rgba(16, 185, 129, 0) 100%
+  );
+  opacity: 0;
+  transition: opacity 400ms ease-out;
+  pointer-events: none;
+}
+
+.nav-glass[data-scrolled="true"]::after {
+  opacity: 1;
+}
+
+/* --- 4. Hover feedback -------------------------------------------------- */
+
+/*
+ * A glow that only exists on hover. `box-shadow` rather than a blurred
+ * pseudo-element because it needs no extra layer and no extra DOM.
+ *
+ * The values are deliberately small: a 1.05 scale on a 48 pixel button is a 2
+ * pixel growth, which is felt rather than seen. Larger than that and the label
+ * inside starts to shimmer as the text is resampled.
+ */
+.hover-glow {
+  transition: transform 200ms ease-out, box-shadow 200ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-glow:hover {
+    transform: translateY(-1px) scale(1.03);
+    box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35), 0 10px 30px -12px rgba(16, 185, 129, 0.55);
+  }
+}
+
+/* Cards lift and their border brightens, without moving their neighbours. */
+.hover-lift {
+  transition: transform 220ms ease-out, border-color 220ms ease-out, box-shadow 220ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-lift:hover {
+    transform: translateY(-3px);
+    border-color: rgba(16, 185, 129, 0.4);
+    box-shadow: 0 16px 40px -24px rgba(0, 0, 0, 0.8);
+  }
+}
+
+
+/*
+ * Sheen: a soft highlight that tracks the pointer across a card.
+ *
+ * `--sheen-x` / `--sheen-y` are written by `HoverFeedback` through the CSSOM on
+ * pointer move. The pseudo-element is always in the layer but fully transparent
+ * until `data-hover="sheen"` says a fine pointer is present, so a touch device
+ * never composites it and a keyboard user never sees a highlight that is chasing
+ * nothing.
+ */
+.hover-sheen {
+  position: relative;
+  isolation: isolate;
+}
+
+.hover-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+  background: radial-gradient(
+    22rem circle at var(--sheen-x, 50%) var(--sheen-y, 50%),
+    rgba(16, 185, 129, 0.14) 0%,
+    rgba(16, 185, 129, 0.05) 28%,
+    rgba(16, 185, 129, 0) 60%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-sheen:hover::after {
+    opacity: 1;
+  }
+}
+
+/* --- 4b. Runtime transforms --------------------------------------------- */
+
+/*
+ * The magnet and the tilt. Both are driven by springs in framer-motion that
+ * publish a custom property per frame, and both read it here.
+ *
+ * The `translate3d` / `rotate3d` forms are deliberate: they keep the element on
+ * its own compositor layer even at rest, so the first pointer move does not pay
+ * for promoting it. `backface-visibility` stops a rotated card's text from
+ * shimmering on Safari.
+ */
+.magnetic[data-magnetic="on"] {
+  transform: translate3d(var(--magnet-x, 0px), var(--magnet-y, 0px), 0);
+  will-change: transform;
+  transition: transform 120ms linear;
+}
+
+.tilt {
+  transform: perspective(1000px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 120ms linear;
+  will-change: transform;
+}
+
+/* --- 5. Reduced motion -------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-glow,
+  .nav-glass,
+  .nav-glass::after,
+  .hover-glow,
+  .hover-lift,
+  .hover-sheen::after,
+  .cursor-ring {
+    transition: none !important;
+  }
+
+  /* Decoration, so it goes entirely rather than freezing mid-way. */
+  .hover-sheen::after,
+  .spotlight-glow {
+    display: none;
+  }
+
+  .hover-glow:hover,
+  .hover-lift:hover {
+    transform: none;
+  }
+}
