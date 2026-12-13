@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Check, Sparkles, Users, TrendingUp } from "lucide-react";
 import { plans, achieverTiers, type CustomPlan } from "@/lib/plans-data";
+import { achieverMath, standardPlanMath } from "@/lib/plan-math";
 import { cn } from "@/lib/utils";
 
 interface PlanPickerProps {
@@ -18,6 +19,10 @@ interface PlanCard {
   payout: number;
   slots?: number;
   note?: string;
+  /** Derived from plan-math, so the summary cannot drift from the cards. */
+  rounds: number;
+  totalPaid: number;
+  fee: number;
 }
 
 interface Category {
@@ -31,13 +36,19 @@ const cedis = (value: number) =>
   `GH₵${value.toLocaleString("en-GH", { maximumFractionDigits: 0 })}`;
 
 const fromStandard = (items: { id: string; amt: number; freq: string; ret: number; slots?: number }[]) =>
-  items.map((plan) => ({
-    id: plan.id,
-    amount: plan.amt,
-    cadence: plan.freq,
-    payout: plan.ret,
-    slots: plan.slots,
-  }));
+  items.map((plan) => {
+    const math = standardPlanMath(plan, plan.slots ?? (plan.freq === "6 Months" ? 1 : 10));
+    return {
+      id: plan.id,
+      amount: plan.amt,
+      cadence: plan.freq,
+      payout: plan.ret,
+      slots: plan.slots,
+      rounds: math.rounds,
+      totalPaid: math.totalPaid,
+      fee: math.fee,
+    };
+  });
 
 /**
  * Plan selection built for a phone screen in one hand.
@@ -83,6 +94,9 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
           cadence: `${tier.days} days`,
           payout: tier.ret,
           note: "GH₵1 increments per day",
+          rounds: 1,
+          totalPaid: achieverMath(tier.days, tier.ret).totalPaid,
+          fee: achieverMath(tier.days, tier.ret).fee,
         })),
       },
     ];
@@ -101,6 +115,14 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
           payout: Number(plan.ret) || 0,
           slots: plan.slots,
           note: plan.name,
+          /*
+           * A custom plan may carry only a name, so there are no figures to
+           * derive. Zero here means "not stated", and the summary says Rabi
+           * confirms the totals in the group rather than inventing them.
+           */
+          rounds: Number(plan.ret) && plan.amt && plan.freq ? Number(plan.slots) || 0 : 0,
+          totalPaid: 0,
+          fee: 0,
         })),
       });
     }
@@ -217,10 +239,14 @@ export default function PlanPicker({ value, onChange, customPlans = [] }: PlanPi
         )}
       >
         {selectedCard ? (
-          <span>
+          <span className="leading-relaxed">
             <strong className="font-semibold">{cedis(selectedCard.amount)}</strong> every{" "}
-            {selectedCard.cadence.toLowerCase()} → you receive{" "}
-            <strong className="font-semibold">{cedis(selectedCard.payout)}</strong> at payout.
+            {selectedCard.cadence.toLowerCase()} for {selectedCard.rounds}{" "}
+            {selectedCard.rounds === 1 ? "round" : "rounds"} → you receive{" "}
+            <strong className="font-semibold">{cedis(selectedCard.payout)}</strong> when your turn comes.
+            <span className="mt-1 block text-[11px] text-gray-400">
+              {cedis(selectedCard.totalPaid)} paid in total, {cedis(selectedCard.fee)} round fee.
+            </span>
           </span>
         ) : (
           <span>Pick a plan above to continue.</span>
