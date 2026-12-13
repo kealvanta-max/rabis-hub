@@ -1,296 +1,366 @@
 "use client";
 
-import React from "react";
-import { plans, achieverTiers } from "@/lib/plans-data";
-import {
-  achieverMath,
-  cedis,
-  standardPlanMath,
-  type PlanMath,
-} from "@/lib/plan-math";
-import { motion } from "framer-motion";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { MoveRight } from "lucide-react";
+import { Check, MoveRight, Users } from "lucide-react";
+
+import { achieverTiers, plans as catalogue } from "@/lib/plans-data";
+import { cedis } from "@/lib/plan-math";
+import { planFacts, type PlanFacts } from "@/lib/plan-facts";
 import { useAuth } from "@/context/auth-context";
 import { useCustomPlans } from "@/hooks/use-custom-plans";
+import { cn } from "@/lib/utils";
 
-const PlanList = ({ plans, category }: { plans: any[]; category: string }) => {
-  const { user } = useAuth();
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-2">
-      {plans.map((plan) => {
-        const href = user ? `/dashboard?addPlan=${plan.id}` : `/auth?mode=signup&planId=${plan.id}`;
-        // The 6-month plans are a single payout with no member list, so any
-        // slot count other than 1 turns their payout into a negative fee.
-        const math = standardPlanMath(plan, plan.slots ?? (plan.freq === "6 Months" ? 1 : 10));
+/**
+ * The pricing section, rebuilt around one idea: nobody reads eighteen cards.
+ *
+ * What shipped before was a wall. Every plan on the site appeared at once, under
+ * five separate headings, inside cards that were 800 pixels tall and carried an
+ * italic display price, a "LEFT" counter, a hover-only arrow and three lines of
+ * arithmetic. A visitor arriving from WhatsApp on a phone scrolled past roughly
+ * nine thousand pixels of options before she could compare two of them.
+ *
+ * Hick's law: decision time grows with the number of choices in front of you. So
+ * one category is open at a time (three to seven plans), and the rest are one tap
+ * away. The categories are the same five, in the same order, as the signup
+ * picker, so this screen and that one describe the site the same way.
+ *
+ * Fitts's law: the card is the target. The whole card is the link, it is at least
+ * 104 pixels tall, and the arrow is decoration rather than something to aim at.
+ *
+ * Doherty: the tap is acknowledged by the browser, not by a network round trip.
+ * `next/link` prefetches the signup route in the viewport, and the pressed state
+ * has no transition, so the press paints before anything is fetched.
+ */
 
-        return (
-          <Link 
-            key={plan.id} 
-            href={href}
-            className="block group"
-          >
-            <motion.div
-              whileHover={{ scale: 1.03, y: -5 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 300, damping: 20 }}
-              className="relative p-8 rounded-[2.5rem] bg-navy-dark/40 backdrop-blur-xl border border-white/5 hover:border-primary/40 transition-all duration-300 overflow-hidden shadow-lg hover:shadow-primary/20 cursor-pointer h-full"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 blur-[50px] rounded-full -translate-y-1/2 translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
-              
-              <div className="flex justify-between items-start mb-10">
-                <div className="space-y-1">
-                  <span className="text-[10px] text-primary/90 font-black uppercase tracking-[0.2em]">{category}</span>
-                  <h4 className="text-xl font-bold text-white group-hover:text-primary transition-colors">{plan.name.replace(category, '').trim()}</h4>
-                </div>
-                {plan.slots && (
-                  <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/5 border border-emerald-500/10">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    <span className="text-[9px] text-emerald-500 font-bold uppercase tracking-wider">{plan.slots} LEFT</span>
-                  </div>
-                )}
-              </div>
+interface Category {
+  key: string;
+  label: string;
+  hint: string;
+  plans: PlanFacts[];
+}
 
-              <div className="mb-10">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-4xl font-bold font-display text-white italic">₵{plan.amt}</span>
-                  <span className="text-gray-400 text-sm font-medium">/ {plan.freq === '5 Days' ? 'daily' : plan.freq.toLowerCase()}</span>
-                </div>
-                {/*
-                  The arithmetic, on the card, so nobody has to trust a single
-                  big number. "Estimated Net" was a bare figure with no inputs:
-                  a member could not tell whether GH₵1,600 was what she pays,
-                  what she receives, or what the group collects, and the
-                  calculator printed a different figure again.
-                */}
-                <p className="mt-3 text-xs leading-relaxed text-gray-400">
-                  {cedis(math.perRound)} each round for {math.rounds} rounds
-                  <span className="mx-1.5 text-gray-600">·</span>
-                  {math.rounds} members
-                </p>
-              </div>
+const LAST_PLAN_KEY = "rabis.lastPlan";
 
-              <div className="pt-8 border-t border-white/5 flex items-end justify-between gap-4">
-                <div className="min-w-0">
-                  <p className="text-[9px] text-gray-400 font-black uppercase tracking-widest mb-1">You receive</p>
-                  <p className="text-3xl font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-500">
-                    ₵{math.payout.toLocaleString()}
-                  </p>
-                  {/*
-                    The fee is stated, not hidden inside a subtraction the
-                    member has to do herself. GH₵60 is the fee on the round Rabi
-                    is actually running, and a figure she can verify against her
-                    own WhatsApp group is worth more than a smaller number she
-                    cannot.
-                  */}
-                  <p className="mt-1 text-[11px] text-gray-400">
-                    {cedis(math.totalPaid)} paid in total, {cedis(math.fee)} round fee
-                  </p>
-                </div>
-                <div className="w-12 h-12 shrink-0 rounded-2xl bg-white/5 flex items-center justify-center group-hover:bg-primary transition-all duration-500">
-                  <MoveRight className="w-5 h-5 text-gray-400 group-hover:text-navy-dark transition-colors" />
-                </div>
-              </div>
-            </motion.div>
-          </Link>
-        );
-      })}
-    </div>
+/** The plan she picked last time, so the site can offer it back to her. */
+function rememberedPlan(): string {
+  try {
+    return window.localStorage.getItem(LAST_PLAN_KEY) ?? "";
+  } catch {
+    // Site data blocked. The cards still work, she simply gets no memory of it.
+    return "";
+  }
+}
+
+function categoriesFrom(custom: PlanFacts[]): Category[] {
+  const group = (key: string, label: string, hint: string, ids: string[]): Category => ({
+    key,
+    label,
+    hint,
+    plans: ids.map((id) => planFacts(id)).filter((plan): plan is PlanFacts => Boolean(plan)),
+  });
+
+  const list: Category[] = [];
+
+  if (custom.length > 0) {
+    list.push({
+      key: "custom",
+      label: "From Rabi",
+      hint: "Plans Rabi opened herself for this cycle.",
+      plans: custom,
+    });
+  }
+
+  list.push(
+    group(
+      "daily",
+      "Daily",
+      "Small money every day. The shortest way to a payout.",
+      catalogue.daily.map((plan) => plan.id)
+    ),
+    group(
+      "weekly",
+      "Weekly",
+      "One payment a week. The round most members run.",
+      catalogue.weekly.map((plan) => plan.id)
+    ),
+    group(
+      "achiever",
+      "Achiever",
+      "GH₵1 more every day. Longest cycles, largest payouts.",
+      achieverTiers.map((tier) => `achiever-${tier.days}`)
+    ),
+    group(
+      "months",
+      "6 Months",
+      "A small daily amount held for six months.",
+      catalogue.months.map((plan) => plan.id)
+    ),
+    group(
+      "longterm",
+      "Monthly",
+      "One larger payment a month, for members already saving.",
+      catalogue.longterm.map((plan) => plan.id)
+    )
   );
-};
 
-const AchieverList = ({ tiers }: { tiers: any[] }) => {
-  const { user } = useAuth();
+  return list;
+}
+
+function PlanCard({
+  plan,
+  href,
+  category,
+  selected,
+  onSelect,
+}: {
+  plan: PlanFacts;
+  href: string;
+  category: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 p-2">
-      {tiers.map((tier) => {
-        const planId = `achiever-${tier.days}`;
-        const href = user ? `/dashboard?addPlan=${planId}` : `/auth?mode=signup&planId=${planId}`;
-        const math = achieverMath(tier.days, tier.ret);
+    <Link
+      href={href}
+      onClick={onSelect}
+      aria-current={selected ? "true" : undefined}
+      /*
+       * The whole card is the button. `active:` carries no transition duration,
+       * so the pressed state is on screen within a frame of the finger landing.
+       * That is the part of "instant" a network request cannot promise.
+       */
+      className={cn(
+        "group relative flex min-h-[116px] flex-col justify-between gap-3 overflow-hidden rounded-2xl p-4 transition-colors duration-150 active:scale-[0.995] sm:p-5",
+        selected
+          ? "glass-emerald ring-2 ring-emerald-300 shadow-[0_0_0_3px_rgba(52,211,153,0.16),0_16px_36px_-18px_rgba(16,185,129,0.7)]"
+          : "border border-white/10 bg-white/[0.04] hover:border-emerald-400/40 hover:bg-white/[0.07] active:border-emerald-300"
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-300/90">
+            {category}
+          </p>
+          {plan.rising ? (
+            <p className="mt-1 font-display text-2xl leading-none text-white">
+              GH₵1 <span className="font-sans text-sm font-normal text-emerald-100/80">to</span>{" "}
+              GH₵{plan.risingTo}
+            </p>
+          ) : (
+            <p className="mt-1 font-display text-2xl leading-none text-white">
+              {cedis(plan.amount)}
+              <span className="font-sans text-sm font-normal text-emerald-100/80"> {plan.cadence}</span>
+            </p>
+          )}
+        </div>
 
-        return (
-          <Link 
-            key={tier.days} 
-            href={href}
-            className="block group"
-          >
-            <motion.div
-              whileHover={{ scale: 1.03, y: -5 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ type: "spring", stiffness: 300, damping: 20 }}
-              className="relative p-8 rounded-[2.5rem] bg-navy-dark/40 backdrop-blur-xl border border-white/5 hover:border-gold-accent/40 transition-all duration-300 overflow-hidden shadow-lg hover:shadow-gold-accent/20 cursor-pointer h-full"
-            >
-              <div className="absolute top-0 right-0 w-32 h-32 bg-gold-accent/5 blur-[50px] rounded-full -translate-y-1/2 translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-700" />
-              
-              <div className="flex justify-between items-start mb-10">
-                <div className="space-y-1">
-                  <span className="text-[10px] text-gold-accent/60 font-black uppercase tracking-[0.2em]">HIGH ACHIEVER</span>
-                  <h4 className="text-xl font-bold text-white group-hover:text-gold-accent transition-colors">{tier.days} Days</h4>
-                </div>
-                <div className="w-2 h-2 rounded-full bg-gold-accent shadow-[0_0_10px_#FACC15]" />
-              </div>
+        {/*
+         * Von Restorff: the chosen card is the only one in the set with a filled
+         * badge. A member comparing three amounts can find hers again without
+         * reading a word.
+         */}
+        <span
+          className={cn(
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors",
+            selected
+              ? "border-emerald-300 bg-emerald-400 text-[#02160C]"
+              : "border-white/25 text-transparent group-hover:border-emerald-300/60"
+          )}
+        >
+          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+        </span>
+      </div>
 
-              <p className="text-lg font-medium text-gray-300 leading-snug mb-10">
-                ₵1 Daily Increment. <br />
-                <span className="text-sm text-gray-400 italic leading-relaxed">Start at ₵1, scale to ₵{tier.days}.</span>
-              </p>
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-emerald-100/75">You receive</p>
+          <p className="font-display text-2xl leading-none text-emerald-300">{cedis(plan.payout)}</p>
+        </div>
+        {plan.members ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/10 px-2 py-1 text-xs text-emerald-100/75">
+            <Users className="h-3 w-3" aria-hidden="true" />
+            {plan.members} members
+          </span>
+        ) : null}
+      </div>
 
-              <div className="pt-8 border-t border-white/5 flex items-end justify-between gap-4">
-                <div className="min-w-0">
-                  {/*
-                    This said "Final Bonus", and a bonus implies something paid on
-                    top. It is not: GH₵4,700 is what the member receives, and the
-                    increments add up to GH₵5,050. Calling the smaller number a
-                    bonus invites the one question a savings site cannot afford,
-                    so the two figures are now printed together and the label
-                    says receive.
-                  */}
-                  <p className="text-[9px] text-gray-400 font-black uppercase tracking-widest mb-1">You receive</p>
-                  <p className="text-3xl font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-gold-accent to-yellow-600">
-                    ₵{math.payout.toLocaleString()}
-                  </p>
-                  <p className="mt-1 text-[11px] text-gray-400">
-                    {cedis(math.totalPaid)} paid in total, {cedis(math.fee)} round fee
-                  </p>
-                </div>
-                <div className="w-12 h-12 shrink-0 rounded-2xl bg-white/5 flex items-center justify-center group-hover:bg-gold-accent transition-all duration-500">
-                  <MoveRight className="w-5 h-5 text-gray-400 group-hover:text-navy-dark transition-colors" />
-                </div>
-              </div>
-            </motion.div>
-          </Link>
-        );
-      })}
-    </div>
+      {/* The fee, stated. It used to live in 11 pixel grey inside a paragraph. */}
+      <p className="text-xs leading-relaxed text-emerald-100/75">
+        {cedis(plan.totalPaid)} paid in total, {cedis(plan.fee)} round fee
+      </p>
+
+      {selected && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-8 -top-8 h-20 w-20 rounded-full bg-emerald-400/25 blur-2xl"
+        />
+      )}
+    </Link>
   );
-};
+}
 
 export default function PlansSection() {
   const { user } = useAuth();
   const { customPlans } = useCustomPlans();
-  const categories = [
-    ...(customPlans.length > 0
-      ? [
-          {
-            category: "Limited Offer",
-            title: "New plans from Rabi",
-            content: <PlanList plans={customPlans} category="Custom" />,
-          },
-        ]
-      : []),
-    {
-      category: "Daily Starter",
-      title: "Daily Savings Plans",
-      content: <PlanList plans={plans.daily} category="Daily" />,
-    },
-    {
-      category: "Steady Grower",
-      title: "Weekly Savings Plans",
-      content: <PlanList plans={plans.weekly} category="Weekly" />,
-    },
-    {
-      category: "Big Dreamer",
-      title: "6-Month Savings Plans",
-      content: <PlanList plans={plans.months} category="6 Months" />,
-    },
-    {
-      category: "High Achiever",
-      title: "Incremental Savings",
-      content: <AchieverList tiers={achieverTiers} />,
-    },
-    {
-      category: "Long Term",
-      title: "Monthly Savings Plans",
-      content: <PlanList plans={plans.longterm} category="Monthly" />,
-    },
-  ];
+  const [tappedKey, setTappedKey] = useState<string | null>(null);
+  const [picked, setPicked] = useState("");
+
+  const custom: PlanFacts[] = useMemo(
+    () =>
+      customPlans
+        .map((plan) => planFacts(plan.id, customPlans))
+        .filter((plan): plan is PlanFacts => Boolean(plan)),
+    [customPlans]
+  );
+
+  const categories = useMemo(() => categoriesFrom(custom), [custom]);
+
+  /*
+   * Read once, on the client. Doing it during render would put a different plan
+   * into the server markup than into the browser's first paint, and React would
+   * rebuild the grid.
+   */
+  useEffect(() => {
+    setPicked(rememberedPlan());
+  }, []);
+
+  /*
+   * The open tab follows the plan she is holding, until she taps a tab. Same
+   * rule as the signup picker, for the same reason: the interesting thing is
+   * usually not the first category in the list.
+   */
+  const holding = categories.find((category) => category.plans.some((plan) => plan.id === picked));
+  const openCategory =
+    categories.find((category) => category.key === tappedKey) ??
+    holding ??
+    categories.find((category) => category.key === "daily") ??
+    categories[0];
+
+  const select = (planId: string) => {
+    setPicked(planId);
+    try {
+      window.localStorage.setItem(LAST_PLAN_KEY, planId);
+    } catch {
+      /* A blocked localStorage must not cost the member her choice. */
+    }
+  };
 
   return (
-    <section id="plans" aria-labelledby="plans-heading" className="py-28 bg-shader-gradient relative overflow-hidden">
-      {/* Background Glows */}
-      <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-primary/20 blur-[120px] rounded-full -translate-y-1/2 translate-x-1/2 pointer-events-none" />
-      <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-gold/10 blur-[120px] rounded-full translate-y-1/2 -translate-x-1/2 pointer-events-none" />
+    <section
+      id="plans"
+      aria-labelledby="plans-heading"
+      className="relative overflow-hidden bg-shader-gradient py-16 sm:py-20"
+    >
+      {/* One soft light. The section used to carry three 500 pixel blooms with a
+          120 pixel blur each, which cost a phone real paint time for a colour
+          nobody could name. */}
+      <div className="pointer-events-none absolute right-0 top-0 h-[420px] w-[420px] -translate-y-1/2 translate-x-1/3 rounded-full bg-primary/15 blur-[110px]" />
 
-      {/* Section Header */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-20 relative z-10">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-10">
-          <div className="max-w-2xl">
-            <motion.p
-              whileInView={{ opacity: 1, x: 0 }}
-              viewport={{ once: true }}
-              className="text-primary text-xs font-black tracking-[0.3em] uppercase mb-5 flex items-center gap-4"
-            >
-              <span className="w-12 h-[1px] bg-primary/50"></span>
+      <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+          <div className="max-w-xl">
+            <p className="mb-3 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.24em] text-primary">
+              <span className="h-px w-8 bg-primary/50" aria-hidden="true" />
               Choose a savings round
-            </motion.p>
-            <motion.h2
+            </p>
+            <h2
               id="plans-heading"
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true }}
-              className="font-display text-5xl md:text-6xl lg:text-7xl text-white mb-8 leading-[1.1] tracking-tight"
+              className="font-display text-4xl leading-[1.08] tracking-tight text-white sm:text-5xl"
             >
               Pick the amount
               <br />
               <span className="gold-text-gradient italic">you can keep paying</span>
-            </motion.h2>
+            </h2>
           </div>
-          <motion.div
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="md:max-w-xs pb-2"
-          >
-            {/*
-              The one paragraph that makes the numbers make sense. A rotating
-              susu pays one person per round, so the figure on the card is what
-              she receives when her turn comes, not interest and not a return.
-              Saying what the pot is removes the only question the cards could
-              not answer: where the rest of the money goes.
-            */}
-            <p className="text-gray-400 text-lg leading-relaxed border-l-2 border-primary/20 pl-6">
-              Everyone in a round pays the same amount. One person is paid each round, until everyone has had a turn.
-              Each plan shows what you pay, what the round collects, and what you receive.
-            </p>
-          </motion.div>
+
+          {/* The one paragraph that makes the numbers make sense. */}
+          <p className="max-w-xs border-l-2 border-primary/25 pl-4 text-sm leading-relaxed text-emerald-50/90">
+            Everyone in a round pays the same. One person is paid each round, until everyone has had a
+            turn.
+          </p>
         </div>
-      </div>
 
-      {/* Plan Categories */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 space-y-24">
-        {categories.map((cat, idx) => (
-          <div key={idx} className="space-y-8">
-            <div className="flex items-center gap-4">
-              <div className="h-10 w-2 rounded-full bg-primary"></div>
-              <div>
-                <h3 className="text-3xl font-display font-bold text-white tracking-tight">{cat.category}</h3>
-                <p className="text-gray-400 text-sm mt-1">{cat.title}</p>
-              </div>
+        <div
+          className="no-scrollbar -mx-1 mt-8 flex gap-2 overflow-x-auto px-1 pb-1"
+          role="tablist"
+          aria-label="Plan categories"
+        >
+          {categories.map((category) => {
+            const open = category.key === openCategory.key;
+            const holdsPick = category.plans.some((plan) => plan.id === picked);
+            return (
+              <button
+                key={category.key}
+                type="button"
+                role="tab"
+                id={`plan-tab-${category.key}`}
+                aria-selected={open}
+                aria-controls={`plan-panel-${category.key}`}
+                onClick={() => setTappedKey(category.key)}
+                className={cn(
+                  "flex min-h-[44px] shrink-0 items-center rounded-full px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70",
+                  open
+                    ? "bg-emerald-400 text-[#02160C]"
+                    : "border border-white/15 text-emerald-50/80 hover:border-emerald-300/50 hover:text-white"
+                )}
+              >
+                {category.label}
+                {holdsPick && !open && (
+                  <span className="ml-2 h-1.5 w-1.5 rounded-full bg-emerald-300" aria-hidden="true" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          key={openCategory.key}
+          role="tabpanel"
+          id={`plan-panel-${openCategory.key}`}
+          aria-labelledby={`plan-tab-${openCategory.key}`}
+          className="content-in mt-4"
+        >
+          <p className="mb-4 text-sm leading-relaxed text-emerald-50/85">{openCategory.hint}</p>
+
+          {openCategory.plans.length === 0 ? (
+            <p className="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-sm leading-relaxed text-emerald-50/85">
+              No plans in this category right now.
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {openCategory.plans.map((plan) => (
+                <PlanCard
+                  key={plan.id}
+                  plan={plan}
+                  category={openCategory.label}
+                  selected={plan.id === picked}
+                  onSelect={() => select(plan.id)}
+                  href={
+                    user ? `/dashboard?addPlan=${plan.id}` : `/auth?mode=signup&planId=${plan.id}`
+                  }
+                />
+              ))}
             </div>
-            {cat.content}
-          </div>
-        ))}
-      </div>
+          )}
+        </div>
 
-      {/* Final CTA Overlay */}
-      <div className="max-w-7xl mx-auto px-4 text-center mt-24 relative z-10">
-        <div className="inline-block p-[1px] rounded-full bg-gradient-to-r from-transparent via-primary/50 to-transparent">
+        <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <Link
             href="/auth?mode=signup"
-            className="group relative inline-flex items-center gap-4 px-14 py-6 text-xl font-bold rounded-full bg-navy-dark text-white border border-white/5 hover:border-primary/50 transition-all duration-500 overflow-hidden"
+            className="group inline-flex min-h-[48px] items-center justify-center gap-3 rounded-full border border-emerald-300/40 bg-emerald-400/10 px-6 text-sm font-semibold text-emerald-100 transition-colors hover:bg-emerald-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
           >
-            <span className="relative z-10 gold-text-gradient">Start Your Saving Plan</span>
-            <MoveRight className="w-6 h-6 group-hover:translate-x-3 transition-transform text-primary relative z-10" />
-            <div className="absolute inset-0 bg-primary/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+            Start a saving plan
+            <MoveRight
+              className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1"
+              aria-hidden="true"
+            />
           </Link>
+          <p className="text-sm leading-relaxed text-emerald-50/70">
+            Contributions are recorded in your WhatsApp group. Rabi confirms each payment there.
+          </p>
         </div>
-        <motion.p
-          initial={false}
-          whileInView={{ opacity: 1 }}
-          className="mt-8 text-gray-400 text-sm font-medium tracking-wide uppercase"
-        >
-          Contributions are recorded in your WhatsApp group. Rabi confirms each payment there.
-        </motion.p>
       </div>
     </section>
   );
 }
-

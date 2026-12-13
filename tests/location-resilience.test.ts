@@ -85,21 +85,21 @@ describe("never a dead end", () => {
   });
 
   it("does not disable the continue button on a location", () => {
-    const step4 = page.slice(page.indexOf("STEP 4"), page.indexOf("STEP 5"));
-    expect(step4).not.toContain("disabled={!canStep5}");
+    const step5 = page.slice(page.indexOf("STEP 5"), page.indexOf("STEP 6"));
+    expect(step5).not.toContain("disabled={!canStep5}");
     expect(page).not.toContain("canStep5");
   });
 
   it("only offers manual area entry after three failed location attempts", () => {
-    const step4 = page.slice(page.indexOf("STEP 4"), page.indexOf("STEP 5"));
+    const step5 = page.slice(page.indexOf("STEP 5"), page.indexOf("STEP 6"));
     // The unlock decision comes from the hook, which owns the counter.
     expect(page).toContain("manualEntryUnlocked");
     expect(hook).toContain("manualEntryUnlocked = attempts >= LOCATION_ATTEMPT_LIMIT");
     expect(hook).toContain("LOCATION_ATTEMPT_LIMIT = 3");
-    expect(step4).toContain("Attempt ");
-    expect(step4).toContain("of {attemptLimit}");
-    expect(step4).not.toContain("skipLocation");
-    expect(step4).not.toContain("Skip for now");
+    expect(step5).toContain("Attempt ");
+    expect(step5).toContain("of {attemptLimit}");
+    expect(step5).not.toContain("skipLocation");
+    expect(step5).not.toContain("Skip for now");
   });
 
   it("cannot be skipped by typing an area on step one", () => {
@@ -132,9 +132,9 @@ describe("never a dead end", () => {
   });
 
   it("collects an area when the phone will not share a pin", () => {
-    const step4 = page.slice(page.indexOf("STEP 4"), page.indexOf("STEP 5"));
-    expect(step4).toContain('id="signup-area"');
-    expect(step4).toContain('update("location"');
+    const step5 = page.slice(page.indexOf("STEP 5"), page.indexOf("STEP 6"));
+    expect(step5).toContain('id="signup-area"');
+    expect(step5).toContain('update("location"');
   });
 
   it("shows the member which attempt they are on", () => {
@@ -143,9 +143,9 @@ describe("never a dead end", () => {
   });
 
   it("uses amber, not red, for a soft failure", () => {
-    const step4 = page.slice(page.indexOf("STEP 4"), page.indexOf("STEP 5"));
-    expect(step4).not.toContain("border-red-500");
-    expect(step4).toContain("border-amber-400/30");
+    const step5 = page.slice(page.indexOf("STEP 5"), page.indexOf("STEP 6"));
+    expect(step5).not.toContain("border-red-500");
+    expect(step5).toContain("border-amber-400/30");
   });
 });
 

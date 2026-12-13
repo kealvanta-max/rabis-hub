@@ -129,11 +129,25 @@ describe("heading hierarchy", () => {
     }
   });
 
-  it("puts plan cards under their category heading, not above it", () => {
-    // Cards were h3 alongside the category h3 that contains them.
-    const plans = read("src/components/home/plans.tsx");
-    expect(plans).toContain("<h4");
-    expect(plans).toMatch(/<h3[^>]*>\{cat\.category\}<\/h3>/);
+  it("keeps every plan card under the section heading, with no skipped level", () => {
+    /*
+     * This used to pin `<h3>{cat.category}</h3>` above an `<h4>` per card, from
+     * the days when five category blocks were stacked on one page. The pricing
+     * section now opens one category at a time behind a tab, so the category is
+     * the tab, not a heading: the heading no longer nests a list of cards under
+     * it, it owns a tab panel that does.
+     *
+     * What still matters is the reason the old test existed. A card title that
+     * jumps from the section's h2 to an h4 makes a reader skip a level, so the
+     * card title is not a heading at all. The section's h2 is the only heading,
+     * and every tab is a real tab with a matching panel.
+     */
+    const plans = markup("src/components/home/plans.tsx");
+    expect(headings(plans).filter((level) => level === 2)).toHaveLength(1);
+    expect(headings(plans).every((level) => level === 2)).toBe(true);
+    expect(plans).toContain('role="tablist"');
+    expect(plans).toContain('role="tab"');
+    expect(plans).toContain('role="tabpanel"');
   });
 });
 

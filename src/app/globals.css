@@ -806,3 +806,53 @@ select optgroup {
     @apply mt-1 text-xs leading-relaxed text-gray-300;
   }
 }
+
+/* ==========================================================================
+   SUCCESS MARK
+   --------------------------------------------------------------------------
+   The signup success screen draws its own check: a ring that traces itself
+   once, then a tick that follows it, and then nothing. No library, no loop,
+   no canvas. Members on a metered connection get the same moment as everyone
+   else, and it costs one composite after first paint.
+   ========================================================================== */
+
+/*
+ * Classes, not inline styles.
+ *
+ * The production CSP carries `style-src-attr 'none'`, which makes every React
+ * `style` attribute a silent no-op on the deployed site. An animation written
+ * that way compiles, looks right in local development, and then does nothing in
+ * front of a member.
+ */
+.success-ring {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: success-ring 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.success-tick {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: success-tick 0.35s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+}
+
+@keyframes success-ring {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes success-tick {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The mark is simply already drawn. */
+  .success-ring,
+  .success-tick {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
