@@ -48,12 +48,22 @@ describe("first paint", () => {
 });
 
 describe("images", () => {
-  it("declares an intrinsic size for the hero image and preloads it", () => {
+  it("keeps the hero free of images entirely", () => {
+    /*
+     * The hero used to preload a 31 KiB globe of Ghana for phones under 768px
+     * and render nothing at all above it. The right column is now a rendered
+     * phone mockup: real markup, no image request, sharp at any density, and it
+     * cannot go stale. That is strictly better on the metric the old test was
+     * protecting, so the fence is now "no image at all in the first screen".
+     */
     const hero = read("src/components/home/hero.tsx");
-    expect(hero).toContain("width={320}");
-    expect(hero).toContain("height={320}");
-    expect(hero).toContain("priority");
-    expect(hero).toContain("sizes=");
+    expect(hero).not.toContain("<Image");
+    expect(hero).not.toContain("next/image");
+    expect(hero).not.toContain("ghana-globe");
+
+    // And it does render the visual, from a component with no image in it.
+    expect(hero).toContain("<HeroVisual");
+    expect(read("src/components/home/hero-visual.tsx")).not.toContain("<Image");
   });
 
   it("serves modern formats", () => {
@@ -179,11 +189,18 @@ describe("mobile weight", () => {
     }
   });
 
-  it("does not start the Lottie scene on a phone", () => {
+  it("does not ship the Lottie runtime from the hero at all", () => {
+    /*
+     * The scene was 78 KiB of runtime started on every phone that could see it,
+     * to render `public/animations/savings-hero.json`, which is a 104 byte
+     * placeholder with zero layers. It drew nothing on any device and the
+     * runtime was still in the hero's chunk, so the hero now renders no Lottie
+     * at all and the dependency is not reachable from the landing page.
+     */
     const hero = read("src/components/home/hero.tsx");
-    expect(hero).toContain("min-width: 768px");
-    expect(hero).toContain("prefers-reduced-motion: reduce");
-    expect(hero).toContain("{showScene ? (");
+    expect(hero).not.toContain("lottie");
+    expect(hero).not.toContain("LottiePlayer");
+    expect(hero).not.toContain("savings-hero");
   });
 
   it("does not prefetch the signup page from the hero", () => {
@@ -193,11 +210,16 @@ describe("mobile weight", () => {
     expect(hero.match(/prefetch=\{false\}/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
   });
 
-  it("does not run a paint heavy filter on the largest image", () => {
-    const hero = read("src/components/home/hero.tsx");
-    const image = hero.slice(hero.indexOf("<Image"), hero.indexOf("/>", hero.indexOf("<Image")));
-    expect(image).toContain("unoptimized");
-    expect(image).not.toContain("drop-shadow");
+  it("keeps paint heavy filters off the hero's visual", () => {
+    /*
+     * A `drop-shadow` on the hero's largest element cost real paint on a mid
+     * range Android. The device gets depth from a box-shadow (composited) and
+     * one blurred halo, and the halo is a static gradient rather than a filter
+     * on the phone itself.
+     */
+    const visual = read("src/components/home/hero-visual.tsx");
+    expect(visual).not.toContain("drop-shadow");
+    expect(visual).not.toContain("<Image");
   });
 
   it("keeps Firestore off the critical path", () => {
