@@ -10,6 +10,8 @@ import { planFacts, type PlanFacts } from "@/lib/plan-facts";
 import { useAuth } from "@/context/auth-context";
 import { useCustomPlans } from "@/hooks/use-custom-plans";
 import { cn } from "@/lib/utils";
+import TiltCard from "@/components/motion/tilt-card";
+import { RevealItem, ScrollReveal } from "@/components/motion/scroll-reveal";
 
 /**
  * The pricing section, rebuilt around one idea: nobody reads eighteen cards.
@@ -250,7 +252,9 @@ export default function PlansSection() {
     <section
       id="plans"
       aria-labelledby="plans-heading"
-      className="relative overflow-hidden bg-shader-gradient py-16 sm:py-20"
+      /* Clears the fixed header when an anchor link lands here. Lenis reads
+         this too, so the glided scroll stops in the same place as a jump. */
+      className="relative overflow-hidden scroll-mt-24 bg-shader-gradient py-16 sm:py-20"
     >
       {/* One soft light. The section used to carry three 500 pixel blooms with a
           120 pixel blur each, which cost a phone real paint time for a colour
@@ -328,20 +332,34 @@ export default function PlansSection() {
               No plans in this category right now.
             </p>
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <ScrollReveal
+              key={`grid-${openCategory.key}`}
+              className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            >
               {openCategory.plans.map((plan) => (
-                <PlanCard
-                  key={plan.id}
-                  plan={plan}
-                  category={openCategory.label}
-                  selected={plan.id === picked}
-                  onSelect={() => select(plan.id)}
-                  href={
-                    user ? `/dashboard?addPlan=${plan.id}` : `/auth?mode=signup&planId=${plan.id}`
-                  }
-                />
+                /*
+                 * Tilt, one card at a time.
+                 *
+                 * Three cards across is the widest row on this page, and at that
+                 * width a six degree lean is legible without any single card
+                 * appearing to leave the row. `TiltCard` renders a plain div on
+                 * touch, so the whole effect costs a phone nothing.
+                 */
+                <RevealItem key={plan.id}>
+                  <TiltCard className="h-full">
+                    <PlanCard
+                      plan={plan}
+                      category={openCategory.label}
+                      selected={plan.id === picked}
+                      onSelect={() => select(plan.id)}
+                      href={
+                        user ? `/dashboard?addPlan=${plan.id}` : `/auth?mode=signup&planId=${plan.id}`
+                      }
+                    />
+                  </TiltCard>
+                </RevealItem>
               ))}
-            </div>
+            </ScrollReveal>
           )}
         </div>
 

@@ -35,7 +35,14 @@ export const BentoGridItem = ({
   return (
     <div
       className={cn(
-        "row-span-1 rounded-3xl group/bento hover:shadow-xl transition duration-200 shadow-input dark:shadow-none p-4 dark:bg-navy-light dark:border-white/[0.1] bg-white border border-transparent justify-between flex flex-col space-y-4",
+        /*
+         * The card lifts and its border brightens with the same `hover-lift`
+         * the rest of the page uses, instead of the generic `hover:shadow-xl`
+         * that made these four tiles read differently from the pricing cards.
+         * The inner row still slides two pixels on hover: that is the bento
+         * grid's own idea and it survives because it moves content, not the card.
+         */
+        "row-span-1 rounded-3xl group/bento hover-lift hover-sheen transition-[transform,box-shadow,border-color] duration-200 shadow-input dark:shadow-none p-4 dark:bg-navy-light dark:border-white/[0.1] bg-white border border-transparent justify-between flex flex-col space-y-4",
         className
       )}
     >

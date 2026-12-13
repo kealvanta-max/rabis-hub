@@ -5,6 +5,16 @@ import { useCssVars } from "@/lib/css-vars";
 
 export interface ShimmerButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  /**
+   * Render a `<span>` with the button's look instead of a `<button>`.
+   *
+   * Used when the shimmer is the *visual* half of a real control that lives
+   * around it: the hero's primary action is a `next/link` anchor wrapping this
+   * span. A `<button>` inside an `<a>` is invalid HTML and gives a screen reader
+   * two controls for one action; a span is neither focusable nor announced, so
+   * the anchor keeps the name, the focus ring, and the click.
+   */
+  asChildOfLink?: boolean;
   shimmerColor?: string;
   shimmerSize?: string;
   borderRadius?: string;
@@ -17,6 +27,7 @@ export interface ShimmerButtonProps
 const ShimmerButton = React.forwardRef<HTMLButtonElement, ShimmerButtonProps>(
   (
     {
+      asChildOfLink = false,
       shimmerColor = "#ffffff",
       shimmerSize = "0.05em",
       shimmerDuration = "3s",
@@ -59,16 +70,20 @@ const ShimmerButton = React.forwardRef<HTMLButtonElement, ShimmerButtonProps>(
       }
     };
 
-    return (
-      <button
-        className={cn(
-          "group relative z-0 flex cursor-pointer items-center justify-center overflow-hidden whitespace-nowrap border border-white/10 px-6 py-3 text-white [background:var(--bg)] [border-radius:var(--radius)] dark:text-black",
-          "transform-gpu transition-transform duration-300 ease-in-out active:scale-95",
-          className,
-        )}
-        ref={setRefs}
-        {...props}
-      >
+    const shell = cn(
+      "group relative z-0 flex cursor-pointer items-center justify-center overflow-hidden whitespace-nowrap border border-white/10 px-6 py-3 text-white [background:var(--bg)] [border-radius:var(--radius)] dark:text-black",
+      "transform-gpu transition-transform duration-300 ease-in-out active:scale-95",
+      className,
+    );
+
+    /*
+     * Two returns rather than a dynamic tag: a `span | button` union makes both
+     * the ref and the prop spread unresolvable for TypeScript, and the cast that
+     * silences it also silences a real mistake later. The child tree below is
+     * shared through `contents`.
+     */
+    const contents = (
+      <>
         {/* spark container: decoration only, and every layer is a div a
             reader would otherwise have to step over */}
         <div
@@ -105,6 +120,20 @@ const ShimmerButton = React.forwardRef<HTMLButtonElement, ShimmerButtonProps>(
             "absolute inset-0 -z-20 [background:var(--bg)] [border-radius:var(--radius)]",
           )}
         />
+      </>
+    );
+
+    if (asChildOfLink) {
+      return (
+        <span className={shell} {...(props as React.HTMLAttributes<HTMLSpanElement>)}>
+          {contents}
+        </span>
+      );
+    }
+
+    return (
+      <button className={shell} ref={setRefs} {...props}>
+        {contents}
       </button>
     );
   },
