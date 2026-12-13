@@ -17,6 +17,7 @@ import { localeTags } from "@/i18n";
 import { ToastProvider } from "@/components/layout/toast-provider";
 import FloatingWhatsApp from "@/components/layout/floating-whatsapp";
 import FloatingTabBar from "@/components/layout/floating-tab-bar";
+import { WhatsAppChatProvider } from "@/components/layout/whatsapp-chat-provider";
 import { SmoothScroll } from "@/components/providers/smooth-scroll";
 import { ReducedMotionProvider } from "@/components/providers/reduced-motion";
 import AnalyticsProvider from "@/components/providers/analytics-provider";
@@ -173,8 +174,16 @@ export default async function RootLayout({
                 <div id="main-content" tabIndex={-1} className="outline-none">
                   {children}
                 </div>
-                <FloatingWhatsApp />
-                <FloatingTabBar />
+                {/*
+                  The dock's Chat tab and the floating bubble both open this one
+                  sheet. Before it existed both were plain wa.me anchors, and a
+                  phone whose WhatsApp Business is installed but not signed in
+                  answered the tap with an OS dialog the page cannot dismiss.
+                */}
+                <WhatsAppChatProvider>
+                  <FloatingWhatsApp />
+                  <FloatingTabBar />
+                </WhatsAppChatProvider>
                 <CookieConsent />
               </ToastProvider>
             </AuthProvider>
