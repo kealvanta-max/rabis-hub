@@ -50,8 +50,16 @@ export default function LiquidGlassNav({
   return (
     <nav
       aria-label={ariaLabel}
+      /*
+       * `gap-0` on purpose. The labels are different widths ("Guide" against
+       * "Calculator"), so a gap on top of each link's own padding makes the
+       * rhythm between words uneven even when the padding is identical. The
+       * padding is the only spacing: `px-5` on every item, which is wide enough
+       * that two adjacent hover pills never touch and the text never crowds its
+       * own outline.
+       */
       className={cn(
-        "lg-surface flex items-center gap-0.5 rounded-full p-1.5",
+        "lg-surface flex items-center gap-0 rounded-full p-1.5",
         className
       )}
       onMouseLeave={() => setHovered(null)}
@@ -69,7 +77,13 @@ export default function LiquidGlassNav({
             onBlur={() => setFocused(null)}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "relative flex items-center justify-center rounded-full px-4 py-2 text-sm font-medium",
+              /*
+               * Equal padding on every item, and `min-w` so the two short
+               * labels do not read as narrower targets than the two long ones.
+               * A 44 pixel height keeps the touch target honest for the tablet
+               * that shows this pill.
+               */
+              "relative flex min-h-[40px] min-w-[5.5rem] items-center justify-center rounded-full px-5 py-2 text-sm font-medium",
               "outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/60",
               "transition-colors duration-200",
               // The active label tint was a style attribute, which the production

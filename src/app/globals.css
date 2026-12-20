@@ -1143,3 +1143,533 @@ select optgroup {
     transform: none;
   }
 }
+
+/* ==========================================================================
+   HERO LAYOUT AND THE PHONE
+   The landing hero was a centred column on every breakpoint, so on a 1440px
+   screen the copy sat in the left third and the other two thirds held a
+   gradient with an empty animation box on top of it. These rules give the
+   desktop its own two column grid and put something in the right column that is
+   worth the space.
+
+   Everything here is a class, never a style attribute: production serves
+   `style-src-attr 'none'`.
+   ========================================================================== */
+
+/* --- The grid ------------------------------------------------------------ */
+
+/*
+ * Mobile is one column, in the order it already had: badge, headline, copy,
+ * buttons, visual. The device comes last because on a phone the words are the
+ * page and the picture is the reward for scrolling.
+ *
+ * Desktop splits 7/5 of a twelve column grid. Not 50/50: the left column holds
+ * six lines of display type and two buttons and needs the extra width, and the
+ * phone reads at a glance at 460 pixels wide.
+ */
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3rem;
+  align-items: center;
+}
+
+@media (min-width: 1024px) {
+  .hero-grid {
+    grid-template-columns: 7fr 5fr;
+    /* The gap is column-gap first, row-gap second. 4rem between the copy and
+       the device is the difference between "two columns" and "text with a
+       picture somewhere near it". */
+    gap: 4rem;
+    align-items: center;
+  }
+}
+
+@media (min-width: 1280px) {
+  .hero-grid {
+    grid-template-columns: 7fr 5fr;
+    gap: 6rem;
+  }
+}
+
+/*
+ * Vertical rhythm. The desktop hero gets 120 pixels of clearance above and
+ * below the grid, on top of the 80 pixel header, so the headline starts around
+ * 200 pixels down a 900 pixel viewport instead of hugging the nav.
+ */
+.hero-section {
+  /* svh, not vh: a mobile browser's vh includes the collapsing address bar, so
+     `100vh` is taller than the screen and the scroll cue falls off it. */
+  min-height: 100svh;
+  padding-top: 7rem;
+  padding-bottom: 5rem;
+}
+
+@media (min-width: 1024px) {
+  .hero-section {
+    padding-top: 9.5rem;
+    padding-bottom: 7.5rem;
+  }
+}
+
+/* --- The copy column ----------------------------------------------------- */
+
+/*
+ * The headline. Measured in `ch` so the line length is a property of the type
+ * rather than of the viewport, and `text-wrap: balance` so the last line is not
+ * a two word orphan under a long first line.
+ *
+ * 1.15 line height at display sizes: the serif has a tall x-height and short
+ * descenders, so anything under about 1.1 sets the lines touching.
+ */
+.hero-headline {
+  font-size: clamp(2.25rem, 4.6vw, 3.9rem);
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  max-width: 15ch;
+  text-wrap: balance;
+}
+
+@media (min-width: 1024px) {
+  .hero-headline {
+    max-width: 13ch;
+  }
+}
+
+/*
+ * The body copy. 500 pixels is about 62 characters at 18 pixels, which is the
+ * top of the comfortable range; across a full column it was running to 95 and
+ * the eye loses its place on the return sweep.
+ */
+.hero-copy {
+  max-width: 500px;
+  line-height: 1.65;
+}
+
+/* The gap between the nav and the headline, on top of the section padding. */
+.hero-eyebrow {
+  margin-bottom: 2rem;
+}
+
+/* --- The phone ----------------------------------------------------------- */
+
+.hero-visual {
+  position: relative;
+  display: none;
+}
+
+/*
+ * Below 1024 the device is hidden entirely rather than shrunk. A 320 pixel phone
+ * in a 375 pixel viewport is a column with no room left for the headline, and
+ * the small globe that used to sit here was the one thing on the mobile hero
+ * that was neither words nor a button.
+ */
+@media (min-width: 1024px) {
+  .hero-visual {
+    display: block;
+  }
+}
+
+/* Light thrown by the device, confined to its own column. */
+.hero-visual-halo {
+  position: absolute;
+  inset: -12% -18% -18% -12%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(45% 45% at 55% 40%, rgba(16, 185, 129, 0.28) 0%, rgba(16, 185, 129, 0) 70%),
+    radial-gradient(35% 35% at 25% 78%, rgba(250, 204, 21, 0.1) 0%, rgba(250, 204, 21, 0) 70%);
+  filter: blur(48px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/*
+ * The stage holds the perspective so the device can rotate in a flat parent.
+ * The rotation is baked into the class rather than animated: a permanent three
+ * quarter turn reads as a product photograph, and a vendor that keeps moving is
+ * a vendor that keeps repainting.
+ */
+.hero-stage {
+  position: relative;
+  z-index: 1;
+  perspective: 1600px;
+  display: flex;
+  justify-content: center;
+}
+
+/*
+ * The device turns to face the copy: rotated on Y towards the text column and
+ * tipped back a few degrees on X. `transform-style: preserve-3d` keeps the
+ * bezel and the screen on separate planes so the edge reads as thickness.
+ */
+/*
+ * Height aware, not just width aware.
+ *
+ * At 26rem across, a phone is about 850 pixels tall, which is taller than the
+ * hero on a 900 pixel laptop: it pushed the section past the fold and the
+ * buttons out of the first screen. `min()` against 52svh keeps the device inside
+ * the viewport at any width, and the aspect ratio below preserves the shape as
+ * it shrinks rather than letting the screen flatten.
+ */
+.device {
+  width: min(100%, 25rem, 52svh);
+  aspect-ratio: 9 / 19.2;
+  display: flex;
+  transform: rotateY(-13deg) rotateX(4deg);
+  transform-style: preserve-3d;
+  transition: transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 1280px) {
+  .device {
+    width: min(100%, 26rem, 54svh);
+  }
+}
+
+/* The frame: a dark slab with a highlight down the left edge where the light
+   from the halo catches it. */
+.device-bezel {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  border-radius: 2.75rem;
+  padding: 0.5rem;
+  background: linear-gradient(155deg, #16352a 0%, #061009 38%, #020c06 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6),
+    0 40px 80px -32px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(16, 185, 129, 0.16);
+}
+
+.device-screen {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-radius: 2.3rem;
+  padding: 0.9rem 1rem 0.7rem;
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgba(16, 185, 129, 0.14) 0%, rgba(2, 12, 6, 0) 60%),
+    linear-gradient(180deg, #04150c 0%, #020c06 100%);
+  overflow: hidden;
+}
+
+/* The notch, as a shape rather than an image. */
+.device-screen::before {
+  content: "";
+  position: absolute;
+  top: 0.45rem;
+  left: 50%;
+  width: 5.5rem;
+  height: 1.35rem;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: #010805;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.device-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.35rem 0.85rem;
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.65rem;
+  color: rgba(209, 250, 229, 0.6);
+}
+
+.device-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.device-avatar {
+  display: inline-flex;
+  height: 1.9rem;
+  width: 1.9rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: linear-gradient(140deg, #34d399 0%, #059669 100%);
+  font-family: var(--font-dm-serif), serif;
+  font-size: 0.9rem;
+  color: #02160c;
+}
+
+.device-bar-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #ecfdf5;
+  line-height: 1.2;
+}
+
+.device-bar-sub {
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(110, 231, 183, 0.7);
+}
+
+.device-live {
+  margin-left: auto;
+  border-radius: 9999px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: rgba(16, 185, 129, 0.12);
+  padding: 0.15rem 0.5rem;
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6ee7b7;
+}
+
+/* The receipt: the one bright surface on the screen, so the eye lands on the
+   two numbers a visitor came to read. */
+.device-card {
+  margin-top: 0.9rem;
+  border-radius: 1.25rem;
+  border: 1px solid rgba(16, 185, 129, 0.18);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.12) 0%, rgba(16, 185, 129, 0.04) 100%);
+  padding: 0.9rem 0.95rem 0.85rem;
+}
+
+.device-card-label {
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(167, 243, 208, 0.75);
+}
+
+.device-card-amount {
+  margin-top: 0.15rem;
+  font-family: var(--font-dm-serif), serif;
+  font-size: 2.1rem;
+  line-height: 1.05;
+  color: #ffffff;
+}
+
+.device-card-rule {
+  margin: 0.7rem 0;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    rgba(16, 185, 129, 0) 0%,
+    rgba(16, 185, 129, 0.4) 20%,
+    rgba(16, 185, 129, 0.4) 80%,
+    rgba(16, 185, 129, 0) 100%
+  );
+}
+
+.device-rows {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.device-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  color: rgba(209, 250, 229, 0.72);
+}
+
+.device-row dd {
+  font-weight: 600;
+  color: #ecfdf5;
+}
+
+.device-row-strong {
+  color: #34d399;
+}
+
+.device-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+  border-radius: 9999px;
+  background: rgba(16, 185, 129, 0.16);
+  padding: 0.25rem 0.6rem;
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #a7f3d0;
+}
+
+/* The group thread: what the round actually looks like in WhatsApp, which is
+   the part a first time visitor has no way to imagine. */
+.device-thread {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.9rem;
+}
+
+.device-msg {
+  max-width: 88%;
+  border-radius: 0.85rem;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.device-msg-in {
+  justify-self: start;
+  border-bottom-left-radius: 0.25rem;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(236, 253, 245, 0.9);
+}
+
+.device-msg-out {
+  justify-self: end;
+  border-bottom-right-radius: 0.25rem;
+  background: rgba(16, 185, 129, 0.24);
+  color: #ecfdf5;
+}
+
+/* Fifteen slots, filled as members pay. Two bars are emerald and the rest are a
+   hairline, which reads as "the round is filling" at a glance. */
+.device-progress {
+  margin-top: 0.85rem;
+}
+
+.device-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(167, 243, 208, 0.72);
+}
+
+.device-slots {
+  display: flex;
+  gap: 3px;
+  margin-top: 0.4rem;
+}
+
+.device-slot {
+  height: 4px;
+  flex: 1;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.device-slot-paid {
+  background: #34d399;
+}
+
+/* The app dock, pinned to the bottom of the screen by margin-top: auto so the
+   content above it stacks from the top whatever its height. */
+.device-dock {
+  display: flex;
+  justify-content: space-around;
+  margin-top: auto;
+  padding-top: 0.7rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.device-dock-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  font-family: var(--font-space-grotesk), sans-serif;
+  font-size: 0.52rem;
+  letter-spacing: 0.04em;
+  color: rgba(209, 250, 229, 0.45);
+}
+
+.device-dock-active {
+  color: #34d399;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .device {
+    transition: none;
+  }
+}
+
+/* --- The nav ------------------------------------------------------------- */
+
+/*
+ * The header is a three track grid on desktop: the wordmark takes the space it
+ * needs, the link pill sits in the middle of the *header*, and the account
+ * actions take the space they need on the right. With `justify-between` the
+ * pill drifted left or right depending on how long the wordmark and the account
+ * cluster happened to be, which is why it never looked centred.
+ *
+ * `minmax(0,1fr)` on both outer tracks keeps them equal, so the middle track is
+ * centred on the page and not on whatever is left over.
+ */
+.nav-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 1.5rem;
+}
+
+@media (max-width: 1023px) {
+  .nav-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+.nav-links {
+  grid-column: 2;
+  justify-self: center;
+}
+
+.nav-actions {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+}
+
+/*
+ * The join button: brand emerald, not the gold gradient that read as neon
+ * against the emerald hero. Same weight as the primary CTA in the hero so the
+ * two agree, with a darker hover rather than a brighter one, because a glow on
+ * the darkest element on the page is what made it look like a light source.
+ */
+.nav-join {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  border-radius: 0.75rem;
+  background: #10b981;
+  padding: 0 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #02160c;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.22) inset, 0 8px 20px -12px rgba(16, 185, 129, 0.8);
+  transition: background-color 200ms ease-out, box-shadow 200ms ease-out;
+}
+
+.nav-join:hover {
+  background: #059669;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.18) inset, 0 10px 24px -14px rgba(5, 150, 105, 0.9);
+}
+
+.nav-join:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #020c06, 0 0 0 4px #6ee7b7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-join {
+    transition: none;
+  }
+}
